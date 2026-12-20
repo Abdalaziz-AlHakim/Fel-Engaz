@@ -1,0 +1,105 @@
+{% extends "base.html" %}
+{% block title %}Blind-Spot Drills | Fel-Engaz{% endblock %}
+
+{% block content %}
+<div class="pb-5 mb-6 border-b border-white/[0.08]">
+  <div class="eyebrow">Targeted Practice</div>
+  <h1 class="page-title mt-1">Streaks &amp; Blind-Spot Drills</h1>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+  <!-- Left: Mastery Stats + Chart -->
+  <div class="lg:col-span-6 space-y-5">
+    <div class="grid grid-cols-2 gap-4">
+      <div class="panel">
+        <div class="eyebrow">Active Streak</div>
+        <div class="font-mono text-3xl font-bold text-emerald-400 mt-1">{{ current_user.streak_days }}d</div>
+        <div class="text-xs text-zinc-500 mt-0.5">{{ current_user.total_points }} total pts</div>
+      </div>
+      <div class="panel">
+        <div class="eyebrow">#1 Weakest Category</div>
+        <div class="text-base font-semibold text-amber-400 mt-1.5">{{ category_labels.get(weakest_category, weakest_category) }}</div>
+        <div class="text-xs text-zinc-500 mt-0.5">Prioritized below</div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="eyebrow mb-3">Clause Category Mastery (0&ndash;100)</div>
+      <canvas id="masteryChart" height="230"></canvas>
+    </div>
+  </div>
+
+  <!-- Right: Micro-Drill Workspace -->
+  <div class="lg:col-span-6 space-y-5">
+    <div class="panel space-y-4">
+      <div>
+        <div class="eyebrow">Live Micro-Drill</div>
+        <h2 class="text-base font-semibold text-zinc-100 mt-0.5">{{ category_labels.get(weakest_category, weakest_category) }}</h2>
+        <p class="text-xs text-zinc-400 mt-1">Rewrite the aggressive vendor clause below into a balanced enterprise clause. Scored live via SageMaker Serverless.</p>
+      </div>
+
+      <div class="bg-[#09090b] border border-red-500/25 rounded-lg p-3.5">
+        <div class="eyebrow text-red-400 mb-1">Vendor Draft to Redline</div>
+        <p class="font-mono text-xs text-zinc-200 leading-relaxed">{{ drill_clause }}</p>
+      </div>
+
+      {% if error_msg %}
+      <div class="px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs">{{ error_msg }}</div>
+      {% endif %}
+
+      <form action="/progress/drill" method="post" data-loading-text="Scoring Drill via SageMaker..." class="space-y-3">
+        <input type="hidden" name="clause_category" value="{{ weakest_category }}" />
+        <label for="redline-text" class="eyebrow block">Your Balanced Redline</label>
+        <textarea id="redline-text" name="redline_text" rows="4" maxlength="3000" required placeholder="Draft a safer, balanced enterprise clause..." class="field font-mono text-xs leading-relaxed">{{ submitted_redline or "" }}</textarea>
+        <button type="submit" class="btn-primary w-full py-2.5">
+          Score Micro-Drill Live &rarr;
+        </button>
+      </form>
+    </div>
+
+    {% if drill_result %}
+    <div class="panel-elevated border-emerald-500/30 space-y-2.5">
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-sm font-semibold text-emerald-400">Drill Completed (+{{ drill_points }} pts)</span>
+        <span class="risk-badge {% if drill_result.ml_result.risk_score >= 60 %}risk-crit{% elif drill_result.ml_result.risk_score >= 40 %}risk-warn{% else %}risk-safe{% endif %}">
+          Risk {{ drill_result.ml_result.risk_score }}/100 {{ drill_result.ml_result.risk_label }}
+        </span>
+      </div>
+      <p class="text-xs text-zinc-300 leading-relaxed">{{ drill_result.negotiation.counterparty_reply }}</p>
+    </div>
+    {% endif %}
+  </div>
+</div>
+
+<script>
+  const catLabels = [
+    {% for k, v in current_user.category_scores.items() %}
+      "{{ category_labels.get(k, k) }}",
+    {% endfor %}
+  ];
+  const catValues = [
+    {% for k, v in current_user.category_scores.items() %}
+      {{ v }},
+    {% endfor %}
+  ];
+  new Chart(document.getElementById("masteryChart"), {
+    type: "bar",
+    data: {
+      labels: catLabels,
+      datasets: [{
+        data: catValues,
+        backgroundColor: catValues.map(v => v < 65 ? "rgba(251, 191, 36, 0.75)" : "rgba(129, 140, 248, 0.72)"),
+        borderRadius: 5,
+        barThickness: 26
+      }]
+    },
+    options: {
+      scales: {
+        y: { min: 0, max: 100, ticks: { color: "#71717a" }, grid: { color: "rgba(255,255,255,0.06)" } },
+        x: { ticks: { color: "#a1a1aa", font: { size: 10 } }, grid: { display: false } }
+      },
+      plugins: { legend: { display: false } }
+    }
+  });
+</script>
+{% endblock %}

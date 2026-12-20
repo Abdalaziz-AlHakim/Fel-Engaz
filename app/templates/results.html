@@ -1,0 +1,201 @@
+{% extends "base.html" %}
+{% block title %}Executive Scorecard | Fel-Engaz{% endblock %}
+
+{% block content %}
+<div class="flex flex-wrap items-end justify-between gap-4 pb-5 mb-6 border-b border-white/[0.08]">
+  <div>
+    <div class="flex flex-wrap items-center gap-2">
+      <span class="eyebrow font-mono">{{ duel.duel_id }} &middot; Executive Negotiation Memo</span>
+      <span class="font-mono text-[10px] px-2 py-0.5 rounded bg-white/[0.06] border border-white/[0.08] text-zinc-400">SageMaker Serverless + Groq</span>
+      {% if scorecard.fallback_used or scorecard.last_model_used == 'deterministic-fallback' %}
+        <span class="font-mono text-[10px] px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300">
+          {% if scorecard.avg_latency_ms > 0 %}~{{ "%.1f"|format(scorecard.avg_latency_ms / 1000) }}s &middot; {% endif %}Fallback Active
+        </span>
+      {% elif 'gpt-oss-20b' in scorecard.last_model_used %}
+        <span class="font-mono text-[10px] px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/25 text-emerald-300">
+          {% if scorecard.avg_latency_ms > 0 %}~{{ "%.1f"|format(scorecard.avg_latency_ms / 1000) }}s &middot; {% endif %}Live Groq 20B
+        </span>
+      {% elif 'gpt-oss-120b' in scorecard.last_model_used %}
+        <span class="font-mono text-[10px] px-2 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/25 text-emerald-300">
+          {% if scorecard.avg_latency_ms > 0 %}~{{ "%.1f"|format(scorecard.avg_latency_ms / 1000) }}s &middot; {% endif %}Live Groq 120B
+        </span>
+      {% endif %}
+    </div>
+    <h1 class="page-title mt-1">{{ duel.scenario_title }}</h1>
+    <p class="text-xs text-zinc-400 mt-0.5">Counterparty: {{ duel.counterparty }} &middot; Role: {{ duel.assigned_role }} ({{ duel.mode|upper }})</p>
+  </div>
+  <div class="no-print flex items-center gap-2.5">
+    <button type="button" onclick="window.print()" class="btn-secondary">Print / Export PDF</button>
+    <a href="/progress" class="btn-primary">Train Blind Spot &rarr;</a>
+    <a href="/" class="btn-secondary">Back to Lobby</a>
+  </div>
+</div>
+
+<!-- 5-Metric Executive KPI Strip -->
+<div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
+  <div class="panel-elevated border-white/[0.16]">
+    <div class="eyebrow">Overall Grade</div>
+    <div class="font-mono text-3xl font-bold text-zinc-50 mt-1">{{ scorecard.overall_score }}<span class="text-xs text-zinc-500 font-normal">/100</span></div>
+  </div>
+  <div class="panel">
+    <div class="eyebrow">Risk Shield</div>
+    <div class="font-mono text-2xl font-bold text-emerald-400 mt-1">{{ scorecard.risk_shield }}</div>
+  </div>
+  <div class="panel">
+    <div class="eyebrow">Deal Value</div>
+    <div class="font-mono text-2xl font-bold text-amber-400 mt-1">{{ scorecard.deal_value }}</div>
+  </div>
+  <div class="panel">
+    <div class="eyebrow">Trade-Off Eff.</div>
+    <div class="font-mono text-2xl font-bold text-indigo-400 mt-1">{{ scorecard.trade_off_efficiency }}</div>
+  </div>
+  <div class="panel">
+    <div class="eyebrow">Execution Speed</div>
+    <div class="font-mono text-2xl font-bold text-zinc-200 mt-1">{{ scorecard.speed_score }}</div>
+  </div>
+</div>
+
+<!-- Risk Reduction & Flag Resolution Summary -->
+<div class="panel mb-6">
+  <div class="grid grid-cols-1 md:grid-cols-3 gap-4 items-center">
+    <div>
+      <div class="eyebrow">Clause Risk Delta (Start &rarr; Final)</div>
+      <div class="font-mono text-xl font-bold mt-1 {% if scorecard.risk_delta < 0 %}text-emerald-400{% elif scorecard.risk_delta > 0 %}text-red-400{% else %}text-zinc-200{% endif %}">
+        {{ scorecard.initial_risk }} &rarr; {{ scorecard.final_risk }}
+        <span class="text-xs font-normal">({% if scorecard.risk_delta > 0 %}+{% endif %}{{ scorecard.risk_delta }})</span>
+      </div>
+    </div>
+    <div>
+      <div class="eyebrow text-emerald-400 mb-1.5">Resolved Flags ({{ scorecard.resolved_flags|length }})</div>
+      {% if scorecard.resolved_flags %}
+      <div class="flex flex-wrap gap-1.5">
+        {% for f in scorecard.resolved_flags %}
+          <span class="font-mono text-[10px] px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/25 line-through">{{ f }}</span>
+        {% endfor %}
+      </div>
+      {% else %}
+      <span class="text-xs text-zinc-500">None resolved across turns</span>
+      {% endif %}
+    </div>
+    <div>
+      <div class="eyebrow text-red-400 mb-1.5">Remaining Flags ({{ scorecard.remaining_flags|length }})</div>
+      {% if scorecard.remaining_flags %}
+      <div class="flex flex-wrap gap-1.5">
+        {% for f in scorecard.remaining_flags %}
+          <span class="font-mono text-[10px] px-2 py-0.5 rounded bg-red-500/10 text-red-300 border border-red-500/25">{{ f }}</span>
+        {% endfor %}
+      </div>
+      {% else %}
+      <span class="risk-badge risk-safe">All clear</span>
+      {% endif %}
+    </div>
+  </div>
+</div>
+
+<!-- Charts -->
+<div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
+  <div class="panel">
+    <div class="eyebrow mb-3">4-Axis Negotiation Profile</div>
+    <canvas id="radarChart" height="220"></canvas>
+  </div>
+  <div class="panel">
+    <div class="eyebrow mb-3">Clause Risk Trajectory (Lower is Safer)</div>
+    <canvas id="riskChart" height="220"></canvas>
+  </div>
+</div>
+
+<!-- Turn Breakdown Table -->
+<div class="panel">
+  <div class="flex items-center justify-between mb-3">
+    <span class="eyebrow">Turn-by-Turn Breakdown</span>
+    <span class="font-mono text-xs text-zinc-500">{{ duel.turns|length }} turns</span>
+  </div>
+  {% if duel.turns %}
+  <div class="overflow-x-auto">
+    <table class="w-full text-xs text-left">
+      <thead class="text-zinc-500 border-b border-white/[0.08]">
+        <tr>
+          <th class="py-2 pr-4 font-medium">Turn</th>
+          <th class="py-2 pr-4 font-medium">Category</th>
+          <th class="py-2 pr-4 font-medium">ML Risk</th>
+          <th class="py-2 pr-4 font-medium">Outcome</th>
+          <th class="py-2 font-medium">Counterparty Response</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-white/[0.06]">
+        {% for t in duel.turns %}
+        <tr>
+          <td class="py-3 pr-4 font-mono text-zinc-300">#{{ t.turn_number }}</td>
+          <td class="py-3 pr-4 text-zinc-300">{{ category_labels.get(t.clause_category, t.clause_category) }}</td>
+          <td class="py-3 pr-4">
+            <span class="risk-badge {% if t.ml_result.risk_score >= 60 %}risk-crit{% elif t.ml_result.risk_score >= 40 %}risk-warn{% else %}risk-safe{% endif %}">
+              {{ t.ml_result.risk_score }} {{ t.ml_result.risk_label }}
+            </span>
+          </td>
+          <td class="py-3 pr-4 font-mono text-zinc-400">{{ t.negotiation.concession_status }}</td>
+          <td class="py-3 text-zinc-300">{{ t.negotiation.counterparty_reply }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="text-xs text-zinc-500">No turns were submitted before closing this duel.</p>
+  {% endif %}
+</div>
+
+<script>
+  new Chart(document.getElementById("radarChart"), {
+    type: "radar",
+    data: {
+      labels: ["Risk Shield", "Deal Value", "Trade-Off Eff.", "Speed"],
+      datasets: [{
+        label: "Score",
+        data: [{{ scorecard.risk_shield }}, {{ scorecard.deal_value }}, {{ scorecard.trade_off_efficiency }}, {{ scorecard.speed_score }}],
+        backgroundColor: "rgba(129, 140, 248, 0.18)",
+        borderColor: "#818cf8",
+        borderWidth: 2,
+        pointBackgroundColor: "#f4f4f5"
+      }]
+    },
+    options: {
+      scales: {
+        r: {
+          min: 0,
+          max: 100,
+          ticks: { color: "#71717a", backdropColor: "transparent", stepSize: 25 },
+          grid: { color: "rgba(255,255,255,0.07)" },
+          angleLines: { color: "rgba(255,255,255,0.07)" },
+          pointLabels: { color: "#d4d4d8", font: { size: 11 } }
+        }
+      },
+      plugins: { legend: { display: false } }
+    }
+  });
+
+  const turnLabels = [{% for t in duel.turns %}"Turn {{ t.turn_number }}",{% endfor %}];
+  const turnRisks = [{% for t in duel.turns %}{{ t.ml_result.risk_score|default(50) }},{% endfor %}];
+  new Chart(document.getElementById("riskChart"), {
+    type: "line",
+    data: {
+      labels: turnLabels.length ? turnLabels : ["Baseline"],
+      datasets: [{
+        label: "Risk Score",
+        data: turnRisks.length ? turnRisks : [55],
+        borderColor: "#fbbf24",
+        backgroundColor: "rgba(251, 191, 36, 0.10)",
+        borderWidth: 2,
+        fill: true,
+        tension: 0.3
+      }]
+    },
+    options: {
+      scales: {
+        y: { min: 0, max: 100, ticks: { color: "#71717a" }, grid: { color: "rgba(255,255,255,0.06)" } },
+        x: { ticks: { color: "#a1a1aa" }, grid: { display: false } }
+      },
+      plugins: { legend: { display: false } }
+    }
+  });
+</script>
+{% endblock %}

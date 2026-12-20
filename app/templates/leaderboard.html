@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block title %}Leaderboard &amp; Draft Scanner | Fel-Engaz{% endblock %}
+
+{% block content %}
+<div class="pb-5 mb-6 border-b border-white/[0.08]">
+  <div class="eyebrow">Rankings &amp; Private S3 Scanner</div>
+  <h1 class="page-title mt-1">Leaderboard &amp; Contract Draft Scanner</h1>
+</div>
+
+<div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+  <!-- Left: Leaderboard Table -->
+  <div class="lg:col-span-6 panel">
+    <div class="flex items-center justify-between mb-4">
+      <span class="eyebrow">Top Negotiators</span>
+      <span class="font-mono text-[11px] text-zinc-500">FelEngaz_Users</span>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-sm text-left">
+        <thead class="text-[11px] uppercase tracking-wider text-zinc-500 border-b border-white/[0.08]">
+          <tr>
+            <th class="py-2 pr-3 font-medium">#</th>
+            <th class="py-2 pr-3 font-medium">Negotiator</th>
+            <th class="py-2 pr-3 font-medium">Streak</th>
+            <th class="py-2 pr-3 font-medium">Duels</th>
+            <th class="py-2 text-right font-medium">Points</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-white/[0.06]">
+          {% for u in leaderboard %}
+          <tr class="{% if u.user_id == current_user.user_id %}bg-white/[0.04]{% endif %}">
+            <td class="py-3 pr-3 font-mono text-xs text-zinc-500">{{ loop.index }}</td>
+            <td class="py-3 pr-3">
+              <div class="font-medium text-zinc-100">
+                {{ u.display_name }}
+                {% if u.user_id == current_user.user_id %}
+                  <span class="ml-1.5 font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/[0.10] text-zinc-200">ACTIVE</span>
+                {% endif %}
+              </div>
+              <div class="text-xs text-zinc-500">{{ u.role_title }}</div>
+            </td>
+            <td class="py-3 pr-3 font-mono text-xs text-emerald-400">{{ u.streak_days }}d</td>
+            <td class="py-3 pr-3 font-mono text-xs text-zinc-400">{{ u.duels_completed }}</td>
+            <td class="py-3 text-right font-mono font-semibold text-zinc-100">{{ u.total_points }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Right: Private S3 Contract Draft Scanner -->
+  <div class="lg:col-span-6 space-y-5">
+    <div class="panel space-y-4">
+      <div>
+        <div class="eyebrow">Private S3 + SageMaker Scanner</div>
+        <h2 class="text-base font-semibold text-zinc-100 mt-0.5">Upload or Paste a Contract Draft</h2>
+        <p class="text-xs text-zinc-500 mt-1 font-mono">s3://{{ assets_bucket }}/uploads/{{ current_user.user_id }}/&lt;uuid&gt;.txt</p>
+      </div>
+
+      {% if scan_error %}
+      <div class="px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs">{{ scan_error }}</div>
+      {% endif %}
+
+      <form action="/leaderboard/upload" method="post" enctype="multipart/form-data" data-loading-text="Uploading Privately &amp; Scanning Clauses..." class="space-y-3.5">
+        <div>
+          <label class="eyebrow block mb-1.5">Plain-Text Draft (.txt or .md)</label>
+          <input type="file" name="draft_file" accept=".txt,.md,text/plain" class="field text-xs file:mr-3 file:py-1 file:px-2.5 file:rounded file:border-0 file:text-xs file:font-medium file:bg-zinc-800 file:text-zinc-200 hover:file:bg-zinc-700" />
+        </div>
+        <div>
+          <label class="eyebrow block mb-1.5">Or Paste Clauses (blank line separates clauses, max 3 scanned)</label>
+          <textarea name="draft_text" rows="5" maxlength="25000" placeholder="Paste 1 to 3 contract clauses here..." class="field font-mono text-xs leading-relaxed"></textarea>
+        </div>
+        <button type="submit" class="btn-primary w-full py-2.5">
+          Upload to Private S3 &amp; Scan Clauses &rarr;
+        </button>
+      </form>
+    </div>
+
+    {% if uploaded_s3_key %}
+    <div class="panel-elevated border-emerald-500/30 text-xs">
+      <div class="eyebrow text-emerald-400 mb-1">Stored Privately in S3 (SSE-S3)</div>
+      <div class="font-mono text-zinc-300 break-all">s3://{{ assets_bucket }}/{{ uploaded_s3_key }}</div>
+    </div>
+    {% endif %}
+
+    {% if scan_results %}
+    <div class="panel space-y-3">
+      <div class="eyebrow">Scan Findings ({{ scan_results|length }} clauses)</div>
+      {% for item in scan_results %}
+      <div class="bg-[#09090b] border border-white/[0.08] rounded-lg p-3.5 text-xs space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-mono font-semibold text-zinc-200">Clause #{{ item.index }}</span>
+          <span class="risk-badge {% if item.result.ml_result.risk_score >= 60 %}risk-crit{% elif item.result.ml_result.risk_score >= 40 %}risk-warn{% else %}risk-safe{% endif %}">
+            {{ item.result.ml_result.risk_score }}/100 {{ item.result.ml_result.risk_label }}
+          </span>
+        </div>
+        <p class="font-mono text-[11px] text-zinc-400 leading-relaxed">{{ item.excerpt }}</p>
+        {% if item.result.ml_result.triggered_flags %}
+        <div class="flex flex-wrap gap-1.5">
+          {% for f in item.result.ml_result.triggered_flags %}
+            <span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-red-500/10 text-red-300 border border-red-500/25">{{ f }}</span>
+          {% endfor %}
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+</div>
+{% endblock %}

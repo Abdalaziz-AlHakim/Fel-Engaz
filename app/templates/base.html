@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}Fel-Engaz | Contract Negotiation War Room{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="{{ cloudfront_url }}/static/style.css?v=4" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+</head>
+<body class="min-h-screen flex flex-col">
+  <!-- Single-row Obsidian Navigation Bar -->
+  <header class="no-print sticky top-0 z-30 bg-[#09090b]/90 backdrop-blur border-b border-white/[0.08]">
+    <div class="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between gap-4">
+      <div class="flex items-center gap-6 min-w-0">
+        <a href="/" class="shrink-0 flex items-center">
+          <img src="{{ cloudfront_url }}/static/logo.svg?v=3" alt="Fel-Engaz" class="h-7" />
+        </a>
+        <nav class="flex items-center gap-1 overflow-x-auto">
+          <a href="/" class="nav-link {% if active_nav == 'lobby' %}nav-link-active{% endif %}">Lobby</a>
+          <a href="/setup/cloud-analytics-vendor" class="nav-link {% if active_nav == 'setup' %}nav-link-active{% endif %}">Role Setup</a>
+          {% if duel is defined and duel %}
+            <a href="/duel/{{ duel.duel_id }}" class="nav-link {% if active_nav == 'duel' %}nav-link-active{% endif %}">Active Duel</a>
+            <a href="/results/{{ duel.duel_id }}" class="nav-link {% if active_nav == 'results' %}nav-link-active{% endif %}">Scorecard</a>
+          {% endif %}
+          <a href="/progress" class="nav-link {% if active_nav == 'progress' %}nav-link-active{% endif %}">Blind-Spot Drills</a>
+          <a href="/leaderboard" class="nav-link {% if active_nav == 'leaderboard' %}nav-link-active{% endif %}">Leaderboard &amp; Scanner</a>
+        </nav>
+      </div>
+
+      <!-- Compact Active User Switcher -->
+      <form action="/switch-user" method="post" class="flex items-center gap-2 shrink-0 text-xs">
+        <input type="hidden" name="next_url" value="{{ safe_next_url }}" />
+        <label for="active-user-select" class="hidden sm:inline text-zinc-500 font-medium">User</label>
+        <select id="active-user-select" name="user_id" onchange="this.form.submit()" class="bg-[#111114] border border-white/[0.12] rounded-md px-2 py-1 text-zinc-100 text-xs font-mono focus:outline-none focus:border-indigo-400">
+          {% for uid in available_users %}
+            <option value="{{ uid }}" {% if uid == current_user.user_id %}selected{% endif %}>{{ uid }}</option>
+          {% endfor %}
+        </select>
+        <span class="hidden md:inline-flex items-center gap-1.5 px-2 py-1 rounded-md bg-[#111114] border border-white/[0.08] font-mono text-[11px] text-zinc-300">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+          {{ current_user.streak_days }}d &middot; {{ current_user.total_points }} pts
+        </span>
+      </form>
+    </div>
+
+    <!-- Compact Non-Legal-Advice Strip -->
+    <div class="border-t border-white/[0.05] bg-[#111114]/80">
+      <div class="max-w-6xl mx-auto px-4 py-1 flex items-center justify-between text-[11px] text-zinc-400">
+        <span><strong class="text-zinc-300 font-medium">Training Simulator:</strong> Simulated B2B SaaS clause risk &amp; negotiation practice &mdash; not legal advice.</span>
+        <span class="hidden sm:inline font-mono text-zinc-500">eu-north-1 &middot; SageMaker Serverless + Groq</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="flex-1 max-w-6xl w-full mx-auto px-4 py-7">
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="no-print border-t border-white/[0.07] py-4 text-center text-[11px] text-zinc-500">
+    Fel-Engaz Contract War Room &middot; Assets via CloudFront OAC &middot; ML Scoring via Amazon SageMaker Serverless
+  </footer>
+
+  <script>
+    // Unified double-submit guard + loading state for all forms with data-loading-text
+    document.querySelectorAll("form[data-loading-text]").forEach((form) => {
+      form.addEventListener("submit", (e) => {
+        if (form.dataset.submitting === "true") {
+          e.preventDefault();
+          return;
+        }
+        form.dataset.submitting = "true";
+        const btn = form.querySelector("button[type='submit']");
+        if (btn && !btn.disabled) {
+          btn.disabled = true;
+          btn.innerHTML = `<span class="spinner"></span>${form.dataset.loadingText}`;
+        }
+      });
+    });
+  </script>
+</body>
+</html>

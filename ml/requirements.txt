@@ -1,0 +1,6 @@
+boto3
+botocore[crt]
+sagemaker>=2.220,<3
+pandas
+scikit-learn
+numpy

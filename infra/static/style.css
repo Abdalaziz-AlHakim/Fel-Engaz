@@ -1,0 +1,273 @@
+/* Fel-Engaz Deal War-Room Design System (CloudFront OAC -> Private S3) */
+:root {
+  --canvas: #09090b;
+  --surface-1: #111114;
+  --surface-2: #17171c;
+  --surface-3: #1f1f26;
+  --hairline: rgba(255, 255, 255, 0.08);
+  --hairline-strong: rgba(255, 255, 255, 0.16);
+  --text-primary: #f4f4f5;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+  --accent-platinum: #f4f4f5;
+  --accent-indigo: #818cf8;
+  --safe: #34d399;
+  --safe-bg: rgba(16, 185, 129, 0.10);
+  --safe-border: rgba(52, 211, 153, 0.28);
+  --warn: #fbbf24;
+  --warn-bg: rgba(245, 158, 11, 0.10);
+  --warn-border: rgba(251, 191, 36, 0.28);
+  --crit: #f87171;
+  --crit-bg: rgba(239, 68, 68, 0.11);
+  --crit-border: rgba(248, 113, 113, 0.30);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--canvas);
+  color: var(--text-primary);
+  font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+code, pre, .font-mono {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* Tonal Elevation Panels */
+.panel {
+  background: var(--surface-1);
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  padding: 1.25rem 1.4rem;
+}
+
+.panel-elevated {
+  background: var(--surface-2);
+  border: 1px solid var(--hairline);
+  border-radius: 12px;
+  padding: 1.25rem 1.4rem;
+}
+
+.panel-interactive {
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.16s ease;
+}
+
+.panel-interactive:hover {
+  border-color: var(--hairline-strong);
+  background: var(--surface-2);
+  transform: translateY(-1px);
+}
+
+/* Typography Helpers */
+.eyebrow {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.page-title {
+  font-size: 1.5rem;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--text-primary);
+  line-height: 1.25;
+}
+
+/* Buttons */
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  background: var(--accent-platinum);
+  color: #09090b;
+  font-weight: 600;
+  font-size: 0.875rem;
+  padding: 0.6rem 1.1rem;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
+  text-decoration: none;
+}
+
+.btn-primary:hover {
+  background: #ffffff;
+}
+
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  background: var(--surface-2);
+  color: var(--text-primary);
+  font-weight: 500;
+  font-size: 0.8125rem;
+  padding: 0.5rem 0.95rem;
+  border-radius: 8px;
+  border: 1px solid var(--hairline-strong);
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+  text-decoration: none;
+}
+
+.btn-secondary:hover {
+  background: var(--surface-3);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+/* Inputs */
+.field {
+  width: 100%;
+  background: var(--canvas);
+  color: var(--text-primary);
+  border: 1px solid var(--hairline-strong);
+  border-radius: 8px;
+  padding: 0.55rem 0.75rem;
+  font-size: 0.875rem;
+  transition: border-color 0.15s ease;
+}
+
+.field:focus {
+  outline: none;
+  border-color: var(--accent-indigo);
+}
+
+/* Semantic Risk Badges */
+.risk-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.18rem 0.55rem;
+  border-radius: 6px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.risk-badge::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: currentColor;
+}
+
+.risk-safe { background: var(--safe-bg); color: var(--safe); border: 1px solid var(--safe-border); }
+.risk-warn { background: var(--warn-bg); color: var(--warn); border: 1px solid var(--warn-border); }
+.risk-crit { background: var(--crit-bg); color: var(--crit); border: 1px solid var(--crit-border); }
+
+/* Navigation */
+.nav-link {
+  padding: 0.38rem 0.72rem;
+  border-radius: 7px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  transition: color 0.15s ease, background-color 0.15s ease;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.nav-link:hover {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.nav-link-active {
+  color: var(--text-primary);
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid var(--hairline-strong);
+}
+
+/* Loading Spinner */
+.spinner {
+  display: inline-block;
+  width: 0.85rem;
+  height: 0.85rem;
+  border: 2px solid rgba(9, 9, 11, 0.25);
+  border-top-color: #09090b;
+  border-radius: 9999px;
+  animation: fel-spin 0.65s linear infinite;
+}
+
+@keyframes fel-spin {
+  to { transform: rotate(360deg); }
+}
+
+button[disabled] {
+  opacity: 0.65;
+  cursor: wait;
+}
+
+/* Executive Negotiation Memo Print / PDF Stylesheet */
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm;
+  }
+
+  .no-print,
+  header,
+  footer,
+  nav,
+  form,
+  button,
+  .btn-primary,
+  .btn-secondary {
+    display: none !important;
+  }
+
+  html, body {
+    background: #ffffff !important;
+    color: #111827 !important;
+    font-size: 11px !important;
+  }
+
+  main {
+    max-width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .panel,
+  .panel-elevated {
+    background: #ffffff !important;
+    border: 1px solid #d4d4d8 !important;
+    border-radius: 6px !important;
+    padding: 0.75rem !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .page-title,
+  h1, h2, h3, strong {
+    color: #09090b !important;
+  }
+
+  .eyebrow,
+  p, td, th, span, div {
+    color: #27272a !important;
+  }
+
+  .risk-badge {
+    border: 1px solid #a1a1aa !important;
+    background: #f4f4f5 !important;
+    color: #18181b !important;
+  }
+
+  canvas {
+    max-height: 155px !important;
+  }
+}

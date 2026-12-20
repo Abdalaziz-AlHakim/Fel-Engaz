@@ -1,0 +1,10 @@
+.venv/
+.git/
+.agent/
+infra/
+ml/
+lambda/
+__pycache__/
+*.pyc
+*.pyo
+*.log

@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Deal Lobby | Fel-Engaz{% endblock %}
+
+{% block content %}
+<!-- Compact Negotiator Telemetry Strip -->
+<section class="panel mb-7">
+  <div class="grid grid-cols-2 md:grid-cols-4 gap-4 divide-y md:divide-y-0 md:divide-x divide-white/[0.07]">
+    <div class="pt-1 md:pt-0">
+      <div class="eyebrow">Active Negotiator</div>
+      <div class="text-base font-semibold text-zinc-100 mt-1">{{ current_user.display_name }}</div>
+      <div class="text-xs text-zinc-500">{{ current_user.role_title }}</div>
+    </div>
+    <div class="pt-3 md:pt-0 md:pl-5">
+      <div class="eyebrow">Daily Streak</div>
+      <div class="text-lg font-bold font-mono text-emerald-400 mt-1">{{ current_user.streak_days }} days</div>
+      <div class="text-xs text-zinc-500">{{ current_user.duels_completed }} duels closed</div>
+    </div>
+    <div class="pt-3 md:pt-0 md:pl-5">
+      <div class="eyebrow">Total Score</div>
+      <div class="text-lg font-bold font-mono text-zinc-100 mt-1">{{ current_user.total_points }} pts</div>
+      <div class="text-xs text-zinc-500">Synced with DynamoDB</div>
+    </div>
+    <div class="pt-3 md:pt-0 md:pl-5 flex flex-col justify-between">
+      <div>
+        <div class="eyebrow">Top Blind Spot</div>
+        <div class="text-sm font-semibold text-amber-400 mt-1">{{ category_labels.get(current_user.weakest_category, current_user.weakest_category) }}</div>
+      </div>
+      <a href="/progress" class="text-xs text-indigo-400 hover:text-indigo-300 mt-1 inline-block">Run targeted drill &rarr;</a>
+    </div>
+  </div>
+</section>
+
+<!-- Deal Dossiers Header -->
+<div class="flex flex-wrap items-end justify-between gap-4 mb-5">
+  <div>
+    <div class="eyebrow mb-1">Active Commercial Mandates</div>
+    <h1 class="page-title">Deal Lobby</h1>
+  </div>
+  <a href="/leaderboard" class="btn-secondary">Scan Custom Draft (.txt) &rarr;</a>
+</div>
+
+<!-- 3 Scenario Cards -->
+<div class="grid grid-cols-1 md:grid-cols-3 gap-5">
+  {% for sc in scenarios %}
+  <article class="panel panel-interactive flex flex-col justify-between">
+    <div>
+      <div class="flex items-center justify-between gap-2 mb-4">
+        {% if 'Critical' in sc.difficulty %}
+          <span class="risk-badge risk-crit">{{ sc.difficulty }}</span>
+        {% elif 'High' in sc.difficulty %}
+          <span class="risk-badge risk-crit">{{ sc.difficulty }}</span>
+        {% else %}
+          <span class="risk-badge risk-warn">{{ sc.difficulty }}</span>
+        {% endif %}
+        <span class="font-mono text-xs text-zinc-300">{{ sc.deal_value }}</span>
+      </div>
+
+      <h2 class="text-lg font-semibold tracking-tight text-zinc-100">{{ sc.title }}</h2>
+      <div class="text-xs text-zinc-500 mt-0.5 mb-3">{{ sc.counterparty }}</div>
+      <p class="text-sm text-zinc-400 leading-relaxed mb-5">{{ sc.summary }}</p>
+
+      <div class="border-t border-white/[0.07] pt-3.5 mb-6 space-y-2">
+        <div class="eyebrow">Contested Clauses</div>
+        {% for c in sc.clauses %}
+        <div class="flex items-center justify-between gap-2 text-xs">
+          <span class="text-zinc-300 truncate">{{ c.title }}</span>
+          <span class="font-mono text-[11px] text-zinc-500 shrink-0">{{ c.clause_category }}</span>
+        </div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <a href="/setup/{{ sc.id }}" class="btn-primary w-full">
+      Enter Deal Brief &rarr;
+    </a>
+  </article>
+  {% endfor %}
+</div>
+{% endblock %}

@@ -1,0 +1,33 @@
+# Python virtual environments & bytecode
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+
+# AWS CDK synthesized artifacts & local outputs
+cdk.out/
+infra/cdk.out/
+infra/cdk-outputs.json
+.cdk.staging/
+
+# Secrets, credentials & environment files
+.env
+.env.*
+*.pem
+*.key
+credentials
+aws-credentials*
+
+# Packaged ML/Lambda build artifacts
+*.zip
+*.tar.gz
+*.joblib
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
