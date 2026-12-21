@@ -5,20 +5,24 @@ from __future__ import annotations
 import difflib
 import html
 import json
+import os
 import re
 import secrets
 import time
 import urllib.parse
 import uuid
+from collections import defaultdict, deque
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Deque, Dict, List, Optional, Tuple
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.auth import (
+    COOKIE_SECURE,
     SESSION_COOKIE_NAME,
     SESSION_TTL_SECONDS,
     cognito_enabled,
@@ -60,6 +64,9 @@ APP_DIR = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(APP_DIR / "templates"))
 
 app = FastAPI(title="Fel-Engaz Contract Negotiation Simulator")
+_STATIC_DIR = APP_DIR / "static"
+if _STATIC_DIR.exists():
+    app.mount("/static", StaticFiles(directory=str(_STATIC_DIR)), name="static")
 
 
 @app.middleware("http")
@@ -125,8 +132,44 @@ def _render_redline_diff(old_text: str, new_text: str) -> str:
 MAX_TURNS = 5
 MAX_CLAUSE_CHARS = 3000
 MAX_PROPOSAL_CHARS = 1000
+MAX_HUDDLE_CHARS = 500
 MAX_DRAFT_CHARS = 25000
 ALLOWED_UPLOAD_EXTS = (".txt", ".md")
+ALLOWED_UPLOAD_MIMES = {"text/plain", "text/markdown", "application/octet-stream", ""}
+SAFE_INTERNAL_PATH_RE = re.compile(r"^/[A-Za-z0-9/_-]{0,120}$")
+
+# Lightweight per-IP sliding-window app rate limiter (complements Regional & Global AWS WAF)
+_RATE_BUCKETS: Dict[str, Deque[float]] = defaultdict(deque)
+
+
+def _client_ip(request: Request) -> str:
+    xff = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    if xff:
+        return xff[:64]
+    return (request.client.host if request.client else "unknown")[:64]
+
+
+def _enforce_rate_limit(
+    request: Request, scope: str, max_requests: int = 30, window_seconds: int = 60, json_mode: bool = False
+) -> Optional[JSONResponse]:
+    now = time.monotonic()
+    key = f"{scope}:{_client_ip(request)}"
+    q = _RATE_BUCKETS[key]
+    cutoff = now - window_seconds
+    while q and q[0] < cutoff:
+        q.popleft()
+    if len(q) >= max_requests:
+        if json_mode:
+            return JSONResponse(
+                {"error": "Too many requests. Please slow down and try again shortly."},
+                status_code=429,
+            )
+        raise HTTPException(
+            status_code=429,
+            detail="Too many requests from your session. Please wait a moment and try again.",
+        )
+    q.append(now)
+    return None
 
 
 def _get_session(request: Request) -> Optional[Dict[str, Any]]:
@@ -189,6 +232,7 @@ def _set_auth_cookies(
         token,
         max_age=SESSION_TTL_SECONDS,
         httponly=True,
+        secure=COOKIE_SECURE,
         samesite="lax",
         path="/",
     )
@@ -244,14 +288,13 @@ def _resolve_display_user(request: Request) -> Dict[str, Any]:
 
 
 def _sanitize_next_url(raw_url: str) -> str:
-    """Ensure redirects stay on safe local GET pages (never POST-only endpoints)."""
+    """Strictly allow only safe internal relative GET paths (blocks open redirects & external URLs)."""
     url = (raw_url or "/").strip()
-    if url.startswith("http://") or url.startswith("https://"):
-        parsed = urllib.parse.urlparse(url)
-        url = parsed.path or "/"
-    if not url.startswith("/") or url.startswith("//"):
+    if not url.startswith("/") or url.startswith("//") or "\\" in url or "\r" in url or "\n" in url:
         return "/"
-    path_only = url.split("?", 1)[0]
+    path_only = url.split("?", 1)[0].split("#", 1)[0]
+    if not SAFE_INTERNAL_PATH_RE.fullmatch(path_only):
+        return "/"
     if (
         path_only.endswith("/submit")
         or path_only.endswith("/undo")
@@ -271,6 +314,52 @@ def _sanitize_next_url(raw_url: str) -> str:
     return path_only
 
 
+COMMUNITY_EVENTS: Dict[str, Dict[str, str]] = {
+    "winter_finals": {
+        "id": "winter_finals",
+        "badge": "WINTER FINALS SPRINT",
+        "tagline": "Cloud Course Showcase · Drop clause risk below 40 in <=5 turns",
+        "accent": "emerald",
+    },
+    "zero_trap_week": {
+        "id": "zero_trap_week",
+        "badge": "ZERO-TRAP CHALLENGE",
+        "tagline": "Community Event · Clear all AI-training & auto-renewal traps",
+        "accent": "crimson",
+    },
+    "duo_cup": {
+        "id": "duo_cup",
+        "badge": "DUO WAR-ROOM CUP",
+        "tagline": "2-Player Event · Team up via 6-char invite code & huddle live",
+        "accent": "indigo",
+    },
+    "spring_summit": {
+        "id": "spring_summit",
+        "badge": "SPRING FOUNDER SUMMIT",
+        "tagline": "Seasonal Sprint · Master 12-month mutual caps & 99.9% SLAs",
+        "accent": "amber",
+    },
+}
+
+
+def _resolve_community_event(request: Request) -> Dict[str, str]:
+    """Resolve active seasonal/community event via ?event= override, env var, or calendar season."""
+    q_ev = (request.query_params.get("event") or "").strip().lower()
+    if q_ev in COMMUNITY_EVENTS:
+        return COMMUNITY_EVENTS[q_ev]
+    env_ev = os.environ.get("FEL_ENGAZ_EVENT", "").strip().lower()
+    if env_ev in COMMUNITY_EVENTS:
+        return COMMUNITY_EVENTS[env_ev]
+    month = time.gmtime().tm_mon
+    if month in (12, 1, 2):
+        return COMMUNITY_EVENTS["winter_finals"]
+    if month in (3, 4, 5):
+        return COMMUNITY_EVENTS["spring_summit"]
+    if month in (6, 7, 8):
+        return COMMUNITY_EVENTS["duo_cup"]
+    return COMMUNITY_EVENTS["zero_trap_week"]
+
+
 def _base_context(request: Request, active_nav: str, user: Dict[str, Any]) -> Dict[str, Any]:
     sess = _get_session(request)
     return {
@@ -281,6 +370,7 @@ def _base_context(request: Request, active_nav: str, user: Dict[str, Any]) -> Di
         "category_labels": CATEGORY_LABELS,
         "playbook_hints": PLAYBOOK_HINTS,
         "model_card": MODEL_CARD,
+        "active_event": _resolve_community_event(request),
         "safe_next_url": _sanitize_next_url(request.url.path),
         "auth_session": sess,
         "is_authenticated": sess is not None,
@@ -314,6 +404,7 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException) 
         403: "Access Denied",
         404: "Page Not Found",
         405: "Action Not Allowed Directly",
+        429: "Rate Limit Reached",
     }.get(exc.status_code, "Request Error")
     ctx["error_detail"] = str(exc.detail or "The requested page could not be loaded.")
     return _render(request, "error.html", ctx, status_code=exc.status_code)
@@ -340,6 +431,14 @@ async def health() -> JSONResponse:
     return JSONResponse({"status": "ok", "service": "fel-engaz"}, status_code=200)
 
 
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon() -> Any:
+    fav_path = APP_DIR / "static" / "FE-Favicon.png"
+    if fav_path.exists():
+        return FileResponse(str(fav_path), media_type="image/png")
+    return RedirectResponse(url=f"{CLOUDFRONT_URL}/static/FE-Favicon.png?v=1", status_code=302)
+
+
 # ---------------------------------------------------------------------------
 # Authentication Routes (Amazon Cognito + One-Click Demo Negotiator Login)
 # ---------------------------------------------------------------------------
@@ -361,7 +460,16 @@ async def login_submit(
     password: str = Form(""),
     next_url: str = Form("/"),
 ) -> Any:
+    _enforce_rate_limit(request, "auth", max_requests=25, window_seconds=60)
     target = _sanitize_next_url(next_url)
+    if len(username.strip()) > 120 or len(password) > 128:
+        user = _resolve_display_user(request)
+        ctx = _base_context(request, "login", user)
+        ctx["next_url"] = target
+        ctx["error_msg"] = "Invalid credentials length."
+        ctx["notice_msg"] = None
+        ctx["seed_users"] = SEED_USERS
+        return _render(request, "login.html", ctx, status_code=400)
     ok, profile, err = login_with_cognito(username, password)
     if not ok:
         user = _resolve_display_user(request)
@@ -395,9 +503,11 @@ async def login_demo_get_fallback() -> RedirectResponse:
 
 @app.post("/login/demo")
 async def login_demo_submit(
+    request: Request,
     user_id: str = Form("youssef_swe"),
     next_url: str = Form("/"),
 ) -> RedirectResponse:
+    _enforce_rate_limit(request, "auth", max_requests=25, window_seconds=60)
     clean_id = sanitize_user_id(user_id)
     target = _sanitize_next_url(next_url)
     user = get_or_create_user(clean_id)
@@ -433,10 +543,20 @@ async def register_submit(
     password: str = Form(""),
     next_url: str = Form("/"),
 ) -> Any:
+    _enforce_rate_limit(request, "auth", max_requests=20, window_seconds=60)
     target = _sanitize_next_url(next_url)
     clean_u = username.strip()
     clean_d = (display_name or clean_u).strip()[:60]
     clean_e = email.strip()
+    if len(clean_e) > 120 or len(password) > 128:
+        user = _resolve_display_user(request)
+        ctx = _base_context(request, "register", user)
+        ctx["next_url"] = target
+        ctx["error_msg"] = "Email or password exceeds allowed length."
+        ctx["prev_username"] = clean_u[:32]
+        ctx["prev_display_name"] = clean_d
+        ctx["prev_email"] = clean_e[:120]
+        return _render(request, "register.html", ctx, status_code=400)
 
     val_err = validate_registration_inputs(clean_u, clean_e, password)
     if val_err:
@@ -509,11 +629,15 @@ async def join_duo_room(
     request: Request,
     invite_code: str = Form(""),
 ) -> RedirectResponse:
+    _enforce_rate_limit(request, "write", max_requests=40, window_seconds=60)
     auth_redir = _require_auth_redirect(request)
     if auth_redir:
         return auth_redir
     uid = _active_user_id(request) or "youssef_swe"
     clean_code = invite_code.strip().upper()
+    if not re.fullmatch(r"[A-Z0-9]{6}", clean_code):
+        msg = urllib.parse.quote_plus("Invite code must be exactly 6 uppercase letters/numbers.")
+        return RedirectResponse(url=f"/?join_error={msg}", status_code=303)
     duel = find_duel_by_invite_code(clean_code)
     if not duel:
         msg = urllib.parse.quote_plus(f"No active Duo room found for invite code '{clean_code}'.")
@@ -705,7 +829,9 @@ async def duel_room(request: Request, duel_id: str) -> Any:
     ctx["guardrail_checks"] = _evaluate_guardrails(duel.get("fallback_rules", {}), latest_turn)
     ctx["error_msg"] = request.query_params.get("error")
     ctx["notice_msg"] = request.query_params.get("notice")
-    return _render(request, "duel.html", ctx)
+    resp = _render(request, "duel.html", ctx)
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+    return resp
 
 
 @app.get("/duel/{duel_id}/state")
@@ -725,18 +851,23 @@ async def duel_state_json(request: Request, duel_id: str) -> JSONResponse:
             "current_turn": int(duel.get("current_turn", len(turns))),
             "max_turns": MAX_TURNS,
             "turn_count": len(turns),
+            "owner_id": duel.get("owner_id"),
             "turn_holder": duel.get("turn_holder", duel.get("owner_id")),
             "participants": duel.get("participants", []),
             "team_messages": duel.get("team_messages", [])[-30:],
             "status": duel.get("status", "active"),
             "viewer_id": uid,
-        }
+        },
+        headers={"Cache-Control": "no-store, no-cache, must-revalidate"},
     )
 
 
 @app.post("/duel/{duel_id}/huddle")
 async def post_team_huddle(request: Request, duel_id: str) -> JSONResponse:
     """Private team discussion channel — never sent to Groq or SageMaker."""
+    rl_resp = _enforce_rate_limit(request, "write", max_requests=40, window_seconds=60, json_mode=True)
+    if rl_resp:
+        return rl_resp
     duel = get_duel(duel_id)
     if not duel:
         return JSONResponse({"error": "Duel not found"}, status_code=404)
@@ -758,9 +889,14 @@ async def post_team_huddle(request: Request, duel_id: str) -> JSONResponse:
 
     if not text:
         return JSONResponse({"error": "Message cannot be empty."}, status_code=400)
+    if len(text) > MAX_HUDDLE_CHARS:
+        return JSONResponse(
+            {"error": f"Message exceeds {MAX_HUDDLE_CHARS}-character limit."},
+            status_code=400,
+        )
 
     msgs = list(duel.get("team_messages", []))
-    msgs.append({"user_id": uid, "text": text[:500], "ts": now_iso()})
+    msgs.append({"user_id": uid, "text": text, "ts": now_iso()})
     duel["team_messages"] = msgs[-50:]
     save_duel(duel)
     return JSONResponse({"ok": True, "team_messages": duel["team_messages"][-30:]})
@@ -803,12 +939,16 @@ async def undo_last_turn(request: Request, duel_id: str) -> Any:
 @app.post("/duel/{duel_id}/claim-seat")
 async def claim_duel_seat(request: Request, duel_id: str) -> Any:
     """Allow a joined Duo participant to take the active turn pen without hijacking room ownership."""
+    _enforce_rate_limit(request, "write", max_requests=40, window_seconds=60)
     duel = get_duel(duel_id)
     if not duel:
         raise HTTPException(status_code=404, detail=f"Duel '{duel_id}' was not found.")
     uid, err_resp = _require_duel_access(request, duel)
     if err_resp:
         return err_resp
+    if duel.get("scored_user_update"):
+        msg = urllib.parse.quote_plus("Deal is already closed and scored.")
+        return RedirectResponse(url=f"/duel/{duel_id}?notice={msg}", status_code=303)
     duel["turn_holder"] = uid
     save_duel(duel)
     msg = urllib.parse.quote_plus(f"{uid} now holds the active turn pen.")
@@ -829,12 +969,17 @@ async def submit_duel_turn(
     clause_text: str = Form(""),
     user_proposal: str = Form(""),
 ) -> Any:
+    _enforce_rate_limit(request, "write", max_requests=40, window_seconds=60)
     duel = get_duel(duel_id)
     if not duel:
         raise HTTPException(status_code=404, detail=f"Duel '{duel_id}' was not found.")
     uid, err_resp = _require_duel_access(request, duel)
     if err_resp:
         return err_resp
+
+    if duel.get("scored_user_update"):
+        msg = urllib.parse.quote_plus("This deal is already closed and scored. Start a new duel from the Lobby.")
+        return RedirectResponse(url=f"/duel/{duel_id}?error={msg}", status_code=303)
 
     current_turn = int(duel.get("current_turn", len(duel.get("turns", []))))
     if current_turn >= MAX_TURNS:
@@ -847,10 +992,15 @@ async def submit_duel_turn(
     if len(clean_clause) < 10:
         msg = urllib.parse.quote_plus("Please enter at least 10 characters of clause text before submitting.")
         return RedirectResponse(url=f"/duel/{duel_id}?error={msg}", status_code=303)
+    if len(clean_clause) > MAX_CLAUSE_CHARS:
+        msg = urllib.parse.quote_plus(f"Clause text exceeds the {MAX_CLAUSE_CHARS}-character limit.")
+        return RedirectResponse(url=f"/duel/{duel_id}?error={msg}", status_code=303)
+    if clause_category not in CATEGORIES:
+        msg = urllib.parse.quote_plus("Invalid clause category selected.")
+        return RedirectResponse(url=f"/duel/{duel_id}?error={msg}", status_code=303)
 
-    clean_clause = clean_clause[:MAX_CLAUSE_CHARS]
     clean_proposal = user_proposal.strip()[:MAX_PROPOSAL_CHARS]
-    safe_category = clause_category if clause_category in CATEGORIES else "liability"
+    safe_category = clause_category
 
     next_turn = current_turn + 1
     existing_turns = list(duel.get("turns", []))
@@ -882,8 +1032,8 @@ async def submit_duel_turn(
     error_param = ""
     try:
         api_result = await score_clause_via_api(api_payload)
-    except Exception as exc:
-        error_param = "?error=" + urllib.parse.quote_plus(f"Scoring API fallback used: {exc}")
+    except Exception:
+        error_param = "?error=" + urllib.parse.quote_plus("Scoring service temporarily busy; deterministic fallback applied.")
         api_result = {
             "ml_result": {
                 "risk_score": 50,
@@ -1065,6 +1215,18 @@ async def duel_results(request: Request, duel_id: str) -> Any:
     )
     fallback_used = bool(valid_turns[-1].get("fallback_used", False)) if valid_turns else False
 
+    # Identify highest-risk category from this duel to pre-focus the Blind-Spot Drill link
+    duel_focus_category = active_user.get("weakest_category", "data_ip")
+    if valid_turns:
+        worst_turn = max(
+            valid_turns,
+            key=lambda t: int(t.get("ml_result", {}).get("risk_score", 0)),
+        )
+        wcat = worst_turn.get("clause_category")
+        if wcat in CATEGORIES:
+            duel_focus_category = wcat
+
+    ctx["duel_focus_category"] = duel_focus_category
     ctx["scorecard"] = {
         "overall_score": overall_score,
         "risk_shield": risk_shield,
@@ -1080,7 +1242,9 @@ async def duel_results(request: Request, duel_id: str) -> Any:
         "last_model_used": last_model_used,
         "fallback_used": fallback_used,
     }
-    return _render(request, "results.html", ctx)
+    resp = _render(request, "results.html", ctx)
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+    return resp
 
 
 # ---------------------------------------------------------------------------
@@ -1090,15 +1254,25 @@ async def duel_results(request: Request, duel_id: str) -> Any:
 async def progress_page(request: Request) -> HTMLResponse:
     user = _resolve_display_user(request)
     weakest = user.get("weakest_category", "data_ip")
+    q_focus = (request.query_params.get("focus") or "").strip()
+    active_drill_category = q_focus if q_focus in CATEGORIES else weakest
+
+    q_duel = (request.query_params.get("from_duel") or "").strip()
+    from_duel = q_duel if re.fullmatch(r"duel-[a-f0-9]{6,16}", q_duel) else ""
+
     ctx = _base_context(request, "progress", user)
     ctx["weakest_category"] = weakest
-    ctx["drill_clause"] = DRILL_PROMPTS.get(weakest, DRILL_PROMPTS["data_ip"])
+    ctx["active_drill_category"] = active_drill_category
+    ctx["from_duel"] = from_duel
+    ctx["drill_clause"] = DRILL_PROMPTS.get(active_drill_category, DRILL_PROMPTS["data_ip"])
     ctx["error_msg"] = request.query_params.get("error")
     show_last = request.query_params.get("drill") == "ok" and user.get("last_drill")
     ctx["drill_result"] = user["last_drill"].get("result") if show_last else None
     ctx["drill_points"] = user["last_drill"].get("points") if show_last else None
     ctx["submitted_redline"] = user["last_drill"].get("redline") if show_last else ""
-    return _render(request, "progress.html", ctx)
+    resp = _render(request, "progress.html", ctx)
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+    return resp
 
 
 @app.get("/progress/drill")
@@ -1111,17 +1285,21 @@ async def submit_drill(
     request: Request,
     clause_category: str = Form("data_ip"),
     redline_text: str = Form(""),
+    from_duel: str = Form(""),
 ) -> RedirectResponse:
     auth_redir = _require_auth_redirect(request)
     if auth_redir:
         return auth_redir
+    safe_category = clause_category if clause_category in CATEGORIES else "data_ip"
+    safe_duel = from_duel.strip() if re.fullmatch(r"duel-[a-f0-9]{6,16}", (from_duel or "").strip()) else ""
+    base_qs = f"focus={safe_category}" + (f"&from_duel={safe_duel}" if safe_duel else "")
+
     clean_redline = redline_text.strip()
     if len(clean_redline) < 10:
         msg = urllib.parse.quote_plus("Please write at least 10 characters for your micro-drill redline.")
-        return RedirectResponse(url=f"/progress?error={msg}", status_code=303)
+        return RedirectResponse(url=f"/progress?{base_qs}&error={msg}", status_code=303)
 
     clean_redline = clean_redline[:MAX_CLAUSE_CHARS]
-    safe_category = clause_category if clause_category in CATEGORIES else "data_ip"
     user_id = _active_user_id(request)
 
     try:
@@ -1133,9 +1311,9 @@ async def submit_drill(
                 "turn_number": 3,
             }
         )
-    except Exception as exc:
-        msg = urllib.parse.quote_plus(f"Scoring API temporary error: {exc}")
-        return RedirectResponse(url=f"/progress?error={msg}", status_code=303)
+    except Exception:
+        msg = urllib.parse.quote_plus("Scoring service is temporarily busy. Please try again in a moment.")
+        return RedirectResponse(url=f"/progress?{base_qs}&error={msg}", status_code=303)
 
     risk_score = int(api_result.get("ml_result", {}).get("risk_score", 50))
     drill_points = max(15, 100 - risk_score)
@@ -1151,7 +1329,7 @@ async def submit_drill(
         },
     )
 
-    return RedirectResponse(url="/progress?drill=ok", status_code=303)
+    return RedirectResponse(url=f"/progress?{base_qs}&drill=ok", status_code=303)
 
 
 # ---------------------------------------------------------------------------
@@ -1181,6 +1359,7 @@ async def upload_and_scan_draft(
     draft_text: str = Form(""),
     draft_file: Optional[UploadFile] = File(None),
 ) -> Any:
+    _enforce_rate_limit(request, "write", max_requests=30, window_seconds=60)
     auth_redir = _require_auth_redirect(request)
     if auth_redir:
         return auth_redir
@@ -1193,65 +1372,71 @@ async def upload_and_scan_draft(
 
     if draft_file and draft_file.filename:
         fname_lower = draft_file.filename.lower()
-        if not fname_lower.endswith(ALLOWED_UPLOAD_EXTS):
+        ctype = (draft_file.content_type or "").split(";", 1)[0].strip().lower()
+        if not fname_lower.endswith(ALLOWED_UPLOAD_EXTS) or ctype not in ALLOWED_UPLOAD_MIMES:
             scan_error = "Unsupported file type. Please upload a plain-text .txt or .md contract draft."
             content = ""
         else:
-            raw_bytes = await draft_file.read(MAX_DRAFT_CHARS + 1024)
-            file_text = raw_bytes.decode("utf-8", errors="ignore").strip()
-            if file_text:
-                content = file_text
+            raw_bytes = await draft_file.read(MAX_DRAFT_CHARS + 1)
+            if len(raw_bytes) > MAX_DRAFT_CHARS:
+                scan_error = f"Uploaded file exceeds the {MAX_DRAFT_CHARS:,}-byte limit."
+                content = ""
+            else:
+                file_text = raw_bytes.decode("utf-8", errors="ignore").strip()
+                if file_text:
+                    content = file_text
 
     scan_results: List[Dict[str, Any]] = []
     uploaded_s3_key: Optional[str] = None
 
-    if not scan_error and not content:
-        scan_error = "Please paste at least 20 characters of contract text or upload a .txt file to scan."
+    if not scan_error and len(content) < 20:
+        scan_error = "Please paste at least 20 characters of contract text or upload a .txt/.md file to scan."
     elif not scan_error:
         if len(content) > MAX_DRAFT_CHARS:
-            content = content[:MAX_DRAFT_CHARS]
-            scan_error = f"Draft truncated to {MAX_DRAFT_CHARS:,} characters to stay within safe scan limits."
-
-        try:
-            uploaded_s3_key = upload_draft_to_s3(user_id, content)
-        except Exception as exc:
-            scan_error = f"S3 upload warning: {exc}"
-
-        raw_chunks = [
-            c.strip()
-            for c in re.split(r"\n\s*\n+|\r\n\r\n+", content)
-            if len(c.strip()) >= 20
-        ]
-        if not raw_chunks:
-            raw_chunks = [content[:1500]]
-
-        for idx, chunk in enumerate(raw_chunks[:3], start=1):
+            scan_error = f"Draft text exceeds the {MAX_DRAFT_CHARS:,}-character limit."
+            content = ""
+        else:
             try:
-                res = await score_clause_via_api(
+                uploaded_s3_key = upload_draft_to_s3(user_id, content)
+            except Exception:
+                scan_error = "Could not archive draft to Private S3 right now; clause scan continued."
+
+        if content:
+            raw_chunks = [
+                c.strip()
+                for c in re.split(r"\n\s*\n+|\r\n\r\n+", content)
+                if len(c.strip()) >= 20
+            ]
+            if not raw_chunks:
+                raw_chunks = [content[:1500]]
+
+            for idx, chunk in enumerate(raw_chunks[:3], start=1):
+                try:
+                    res = await score_clause_via_api(
+                        {
+                            "clause_text": chunk[:1500],
+                            "user_proposal": "Automated contract draft risk scan.",
+                            "turn_number": 1,
+                        }
+                    )
+                except Exception:
+                    res = {
+                        "ml_result": {
+                            "risk_score": 50,
+                            "risk_label": "Warning",
+                            "triggered_flags": ["API_TIMEOUT_FALLBACK"],
+                        },
+                        "negotiation": {
+                            "counterparty_reply": "Scoring service temporarily busy; please retry scan.",
+                        },
+                    }
+                scan_results.append(
                     {
-                        "clause_text": chunk[:1500],
-                        "user_proposal": "Automated contract draft risk scan.",
-                        "turn_number": 1,
+                        "index": idx,
+                        "excerpt": chunk[:260] + ("..." if len(chunk) > 260 else ""),
+                        "result": res,
                     }
                 )
-            except Exception as exc:
-                res = {
-                    "ml_result": {
-                        "risk_score": 50,
-                        "risk_label": "Warning",
-                        "triggered_flags": ["API_TIMEOUT_FALLBACK"],
-                    },
-                    "negotiation": {
-                        "counterparty_reply": f"Temporary scoring error: {exc}",
-                    },
-                }
-            scan_results.append(
-                {
-                    "index": idx,
-                    "excerpt": chunk[:260] + ("..." if len(chunk) > 260 else ""),
-                    "result": res,
-                }
-            )
 
     ctx = _base_context(request, "leaderboard", user)
     ctx["leaderboard"] = users

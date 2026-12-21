@@ -7,12 +7,17 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="{{ cloudfront_url }}/static/style.css?v=9" />
+  <link rel="icon" type="image/png" href="{{ cloudfront_url }}/static/FE-Favicon.png?v=1" />
+  <link rel="shortcut icon" type="image/png" href="{{ cloudfront_url }}/static/FE-Favicon.png?v=1" />
+  <link rel="apple-touch-icon" href="{{ cloudfront_url }}/static/FE-Favicon.png?v=1" />
+  <link rel="stylesheet" href="{{ cloudfront_url }}/static/style.css?v=14" />
   <script>
     (function () {
       try {
         var saved = localStorage.getItem("fel_engaz_theme");
-        if (saved === "light") document.documentElement.setAttribute("data-theme", "light");
+        if (saved === "light" || saved === "crimson-neon") {
+          document.documentElement.setAttribute("data-theme", saved);
+        }
       } catch (e) {}
     })();
   </script>
@@ -20,26 +25,33 @@
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 </head>
 <body class="min-h-screen flex flex-col">
-  <!-- Cinematic Contract Negotiation War-Room Session Splash (~3.0s, once per session, instant skip) -->
+  <a href="#main-content" class="skip-link no-print">Skip to main content</a>
+  <!-- Multi-Beat Cinematic War-Room Session Splash (~4.6s, once per session, instant skip) -->
   <div id="fel-splash" class="no-print splash-overlay splash-hidden" role="dialog" aria-label="Fel-Engaz War Room Intro" onclick="dismissSplash()">
+    <img src="{{ cloudfront_url }}/static/Fel-Engaz-Background_Splash.jpeg" alt="" aria-hidden="true" class="splash-bg-img" />
+    <div class="splash-vignette" aria-hidden="true"></div>
     <div class="splash-sweep" aria-hidden="true"></div>
-    <div class="splash-emblem-wrap">
-      <div class="splash-aura"></div>
-      <div class="splash-orbit"></div>
-      <svg width="56" height="56" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" style="position:relative;z-index:2;">
-        <rect x="2" y="2" width="32" height="32" rx="9" fill="#18181b" stroke="#71717a" stroke-width="1.4"/>
-        <path d="M11 12h14M11 18h9M11 24h6" stroke="#fafafa" stroke-width="2.4" stroke-linecap="round"/>
-        <circle cx="25" cy="23.5" r="3.3" fill="#34d399"/>
-      </svg>
+
+    <!-- Beat 1: System Boot Telemetry -->
+    <div class="splash-telemetry-frame">
+      <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+      <span>RF-v3 &middot; 40K CLAUSES &middot; WAF ARMED &middot; 5-TURN CAP</span>
     </div>
-    <div class="splash-wordmark">Fel-Engaz</div>
-    <div class="splash-subtitle">Clause Risk &amp; Redline Simulator</div>
+
+    <!-- Beat 2: Hero Brand Emblem -->
+    <div class="splash-hero-card">
+      <img src="{{ cloudfront_url }}/static/Fel-Engaz-Icon.png" alt="Fel-Engaz — Contract Negotiation &amp; Risk Simulator" class="splash-hero-logo" />
+      <div class="splash-hero-sheen" aria-hidden="true"></div>
+    </div>
+
+    <!-- Beat 3: Sequenced 4-Stage Negotiation Pillars -->
     <div class="splash-pillars" aria-label="Negotiation Pillars">
-      <span class="splash-pillar"><span class="splash-dot" style="background:#ef4444;"></span>SPOT TRAPS</span>
-      <span class="splash-pillar"><span class="splash-dot" style="background:#f59e0b;"></span>REDLINE CLAUSES</span>
-      <span class="splash-pillar"><span class="splash-dot" style="background:#818cf8;"></span>HOLD GUARDRAILS</span>
-      <span class="splash-pillar"><span class="splash-dot" style="background:#34d399;"></span>WIN THE DEAL</span>
+      <span class="splash-pillar"><span class="splash-dot" style="background:#ff2a55;"></span>01 &middot; SPOT TRAPS</span>
+      <span class="splash-pillar"><span class="splash-dot" style="background:#f59e0b;"></span>02 &middot; REDLINE CLAUSES</span>
+      <span class="splash-pillar"><span class="splash-dot" style="background:#818cf8;"></span>03 &middot; HOLD GUARDRAILS</span>
+      <span class="splash-pillar"><span class="splash-dot" style="background:#34d399;"></span>04 &middot; CLOSE THE DEAL</span>
     </div>
+
     <div class="splash-bar"><div class="splash-bar-fill"></div></div>
     <button type="button" onclick="dismissSplash()" class="splash-skip-btn">Skip Intro (Esc)</button>
   </div>
@@ -48,10 +60,10 @@
   <header class="no-print sticky top-0 z-30 bg-[#09090b]/90 backdrop-blur border-b border-white/[0.08]">
     <div class="max-w-6xl mx-auto px-4 h-14 flex items-center justify-between gap-4">
       <div class="flex items-center gap-6 min-w-0">
-        <a href="/" class="shrink-0 flex items-center">
-          <img src="{{ cloudfront_url }}/static/logo.svg?v=3" alt="Fel-Engaz" class="h-7" />
+        <a href="/" class="shrink-0 flex items-center" aria-label="Fel-Engaz Home">
+          <img src="{{ cloudfront_url }}/static/Fel-Engaz-Icon.png" alt="Fel-Engaz" class="h-8 w-auto rounded" />
         </a>
-        <nav class="flex items-center gap-1 overflow-x-auto">
+        <nav aria-label="Primary Navigation" class="flex items-center gap-1 overflow-x-auto">
           <a href="/" class="nav-link {% if active_nav == 'lobby' %}nav-link-active{% endif %}">Lobby</a>
           <a href="/setup/cloud-analytics-vendor" class="nav-link {% if active_nav == 'setup' %}nav-link-active{% endif %}">Role Setup</a>
           {% if duel is defined and duel %}
@@ -63,10 +75,10 @@
         </nav>
       </div>
 
-      <!-- Theme Switcher + Strict Session Auth Controls -->
+      <!-- 3-Theme Switcher + Strict Session Auth Controls -->
       <div class="flex items-center gap-2 shrink-0 text-xs">
-        <button id="theme-toggle-btn" type="button" onclick="toggleTheme()" title="Switch Obsidian / Daylight Theme" class="px-2 py-1 rounded-md bg-[#111114] border border-white/[0.12] text-zinc-300 hover:border-indigo-400 font-mono text-[11px]">
-          Daylight
+        <button id="theme-toggle-btn" type="button" onclick="toggleTheme()" aria-label="Cycle theme: Obsidian, Daylight, or Crimson Neon" title="Switch Theme: Obsidian / Daylight / Crimson Neon" class="px-2.5 py-1 rounded-md bg-[#111114] border border-white/[0.12] text-zinc-200 hover:border-indigo-400 font-mono text-[11px]">
+          Theme: Obsidian
         </button>
         {% if is_authenticated %}
           <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#111114] border border-white/[0.10] font-mono text-[11px] text-zinc-200">
@@ -90,59 +102,71 @@
       </div>
     </div>
 
-    <!-- Compact Non-Legal-Advice Strip -->
+    <!-- Compact Non-Legal-Advice & Active Community Event Strip -->
     <div class="border-t border-white/[0.05] bg-[#111114]/80">
-      <div class="max-w-6xl mx-auto px-4 py-1 flex items-center justify-between text-[11px] text-zinc-400">
+      <div class="max-w-6xl mx-auto px-4 py-1 flex flex-wrap items-center justify-between gap-2 text-[11px] text-zinc-400">
         <span><strong class="text-zinc-300 font-medium">Training Simulator:</strong> Simulated B2B SaaS clause risk &amp; negotiation practice &mdash; not legal advice.</span>
-        <span class="hidden sm:inline font-mono text-zinc-500">eu-north-1 &middot; SageMaker Serverless + Groq</span>
+        <div class="flex items-center gap-2.5">
+          {% if active_event is defined and active_event %}
+            <span class="event-pill" title="{{ active_event.tagline }}">
+              <span class="w-1.5 h-1.5 rounded-full bg-current"></span>
+              {{ active_event.badge }}
+            </span>
+          {% endif %}
+          <span class="hidden md:inline font-mono text-zinc-500">eu-north-1 &middot; SageMaker Serverless + Groq</span>
+        </div>
       </div>
     </div>
   </header>
 
-  <main class="flex-1 max-w-6xl w-full mx-auto px-4 py-7">
+  <!-- Non-Blocking Community & Milestone Toast -->
+  <div id="milestone-toast" class="no-print milestone-toast" role="status" aria-live="polite">
+    <div id="milestone-toast-title" class="font-mono text-[11px] font-bold uppercase tracking-wider text-emerald-400"></div>
+    <div id="milestone-toast-body" class="text-xs text-zinc-300 mt-0.5"></div>
+  </div>
+
+  <main id="main-content" tabindex="-1" class="flex-1 max-w-6xl w-full mx-auto px-4 py-7">
     {% block content %}{% endblock %}
   </main>
 
-  <footer class="no-print border-t border-white/[0.07] py-4 text-center text-[11px] text-zinc-500">
+  <footer class="no-print border-t border-white/[0.07] py-4 text-center text-[11px] text-zinc-400">
     Fel-Engaz Contract War Room &middot; Assets via CloudFront OAC &middot; ML Scoring via Amazon SageMaker Serverless &middot;
-    <button type="button" onclick="replaySplash()" class="text-zinc-400 hover:text-zinc-200 underline ml-1">Replay Intro</button>
+    <button type="button" onclick="replaySplash()" class="text-zinc-300 hover:text-white underline ml-1">Replay Intro</button>
   </footer>
 
-  <!-- Walking Training-Buddy Mascot ("Engaz Bot") -->
-  <div id="engaz-bot" class="no-print engaz-bot-stage bot-walking" aria-label="Engaz Bot Training Companion">
-    <div id="engaz-bot-bubble" class="engaz-bot-bubble" onclick="nextBotTip(event)" title="Click for next tip">
-      <div class="flex items-center justify-between gap-2 mb-1">
-        <span class="font-mono text-[10px] font-semibold uppercase tracking-wider text-indigo-400">Engaz Bot</span>
-        <span class="font-mono text-[9px] text-zinc-500">Click for next tip</span>
+  <!-- Hopping Training-Buddy Mascot ("Abo Seree3" — Pixel-Art Sprite, No Walking Legs) -->
+  <div id="abo-seree3" class="no-print engaz-bot-stage bot-hopping" aria-label="Abo Seree3 Negotiation Companion">
+    <div id="abo-seree3-bubble" class="engaz-bot-bubble" role="dialog" aria-label="Abo Seree3 Coaching Panel" style="width:276px;">
+      <div class="flex items-center justify-between gap-2 mb-1.5">
+        <span class="font-mono text-[10px] font-semibold uppercase tracking-wider text-indigo-400">Abo Seree3 &middot; <span id="abo-mood-label">Ready</span></span>
+        <button type="button" onclick="nextBotTip(event)" class="font-mono text-[9px] text-zinc-400 hover:text-zinc-100 underline">Next tip &rarr;</button>
       </div>
-      <div id="engaz-bot-tip">Welcome to Fel-Engaz! Click a scenario to begin.</div>
+      <div id="abo-seree3-tip" class="text-[12px] leading-snug mb-2">Welcome to Fel-Engaz! Pick a scenario to begin.</div>
+      <div id="abo-checklist-panel" class="hidden border-t border-white/[0.08] pt-2 mt-1.5 space-y-1 text-[11px] text-zinc-300"></div>
+      <div class="flex items-center justify-between gap-2 pt-2 mt-1.5 border-t border-white/[0.08]">
+        <button type="button" id="abo-checklist-btn" onclick="toggleAboChecklist(event)" aria-expanded="false" aria-controls="abo-checklist-panel" class="font-mono text-[10px] text-indigo-300 hover:text-indigo-200 underline">
+          Tactical Checklist
+        </button>
+        <a id="abo-shortcut-link" href="/setup/cloud-analytics-vendor" class="font-mono text-[10px] text-emerald-400 hover:text-emerald-300 font-semibold">
+          Quick Launch &rarr;
+        </a>
+      </div>
     </div>
-    <div class="engaz-bot-avatar" tabindex="0" role="button" aria-label="Toggle Engaz Bot coaching tip" onclick="toggleBotBubble(event)">
-      <button type="button" class="engaz-bot-close" aria-label="Hide Engaz Bot" onclick="hideEngazBot(event)">&times;</button>
-      <svg class="engaz-bot-svg" viewBox="0 0 52 56" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <g class="bot-body-group">
-          <g class="bot-antenna">
-            <line x1="26" y1="12" x2="26" y2="5" stroke="#818cf8" stroke-width="2" stroke-linecap="round"/>
-            <circle cx="26" cy="4" r="2.6" fill="#34d399"/>
-          </g>
-          <rect x="10" y="12" width="32" height="28" rx="11" fill="#18181b" stroke="#6366f1" stroke-width="1.6"/>
-          <rect x="15" y="18" width="22" height="12" rx="5" fill="#09090b" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
-          <circle class="bot-eye" cx="21.5" cy="24" r="2.3" fill="#34d399"/>
-          <circle class="bot-eye" cx="30.5" cy="24" r="2.3" fill="#34d399"/>
-          <path d="M22 34c2.2 1.6 5.8 1.6 8 0" stroke="#a1a1aa" stroke-width="1.5" stroke-linecap="round"/>
-        </g>
-        <path class="bot-leg-l" d="M20 40v8a2 2 0 0 0 2 2h2" stroke="#a1a1aa" stroke-width="2.4" stroke-linecap="round"/>
-        <path class="bot-leg-r" d="M32 40v8a2 2 0 0 0 2 2h2" stroke="#a1a1aa" stroke-width="2.4" stroke-linecap="round"/>
-      </svg>
+    <div id="abo-seree3-avatar" class="engaz-bot-avatar" tabindex="0" role="button" aria-label="Open Abo Seree3 coaching assistant" aria-expanded="false" aria-controls="abo-seree3-bubble" onclick="toggleBotBubble(event)" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();toggleBotBubble(event);}">
+      <button type="button" class="engaz-bot-close" aria-label="Minimize Abo Seree3" onclick="hideEngazBot(event)">&times;</button>
+      <div class="abo-face-wrap">
+        <img src="{{ cloudfront_url }}/static/Abo-Seree3-Face-Icon.png" alt="Abo Seree3" class="abo-face-sprite" />
+      </div>
     </div>
     <div class="bot-shadow"></div>
   </div>
-  <button id="engaz-bot-restore" type="button" class="no-print engaz-bot-restore" onclick="showEngazBot()">
-    <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>Engaz Bot
+  <button id="abo-seree3-restore" type="button" class="no-print engaz-bot-restore" aria-label="Restore Abo Seree3 companion" onclick="showEngazBot()">
+    <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>Abo Seree3
   </button>
 
   <script>
-    // 1. Cinematic War-Room ~3.0s session-only splash screen (instant skip via click/Esc + Replay)
+    // 1. Multi-Beat War-Room ~4.6s session-only splash screen (instant skip via click/Esc + Replay)
+    const SPLASH_DURATION_MS = (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) ? 1200 : 4600;
     let splashTimer = null;
     function dismissSplash() {
       if (splashTimer) { clearTimeout(splashTimer); splashTimer = null; }
@@ -154,11 +178,10 @@
       const el = document.getElementById("fel-splash");
       if (!el) return;
       try { sessionStorage.removeItem("fel_engaz_splash_seen"); } catch (e) {}
-      // Clone & replace node to cleanly restart all CSS keyframe sequences
       const clone = el.cloneNode(true);
       clone.classList.remove("splash-hidden");
       el.parentNode.replaceChild(clone, el);
-      splashTimer = setTimeout(dismissSplash, 3050);
+      splashTimer = setTimeout(dismissSplash, SPLASH_DURATION_MS);
     }
     (function initSplash() {
       const el = document.getElementById("fel-splash");
@@ -166,45 +189,99 @@
       try {
         if (!sessionStorage.getItem("fel_engaz_splash_seen")) {
           el.classList.remove("splash-hidden");
-          splashTimer = setTimeout(dismissSplash, 3050);
+          splashTimer = setTimeout(dismissSplash, SPLASH_DURATION_MS);
         }
       } catch (e) {}
       document.addEventListener("keydown", (ev) => {
-        if (ev.key === "Escape") dismissSplash();
+        if (ev.key === "Escape") {
+          dismissSplash();
+          const st = document.getElementById("abo-seree3");
+          const av = document.getElementById("abo-seree3-avatar");
+          if (st) st.classList.remove("bot-open");
+          if (av) av.setAttribute("aria-expanded", "false");
+        }
       });
     })();
 
-    // 2. Walking Training-Buddy Mascot ("Engaz Bot") with Page-Aware Coaching Tips
-    const BOT_TIPS_BY_ROUTE = {
-      lobby: [
-        "Pick a SaaS scenario or resume an In Progress room below!",
-        "Have a 6-char Duo invite code? Paste it in Join Duo to team up!",
-        "Sign in with Amazon Cognito or One-Click Demo Login to save streaks."
-      ],
-      setup: [
-        "Set realistic Fallback Guardrails—Page 3 compares live clauses against them!",
-        "Choose Duo Room (2 Players) to generate an invite code & private Team Huddle.",
-        "Review the Starting Clause Brief on the right before entering the room."
-      ],
-      duel: [
-        "Try clicking Balanced Compromise to see Turn Delta drop & flags clear!",
-        "In Duo mode, use Private Team Huddle to align before submitting to AI.",
-        "Only 5 turns max—save your best commercial trade-off for Turn 3 or 4!",
-        "Made a slip? Use Undo Last Turn (while active) to re-score cleanly."
-      ],
-      results: [
-        "Click Print / Export PDF to download your crisp executive negotiation brief!",
-        "Inspect the Before vs. After Redline Diff to review every protective edit.",
-        "Head to Blind-Spot Drills next to sharpen your lowest-scoring category."
-      ],
-      progress: [
-        "Rewrite the risky vendor clause below to earn points and raise your streak!",
-        "Amber bars show your weakest clause categories—target those first."
-      ],
-      leaderboard: [
-        "Upload a .txt contract draft—it saves privately to S3 and scans live!",
-        "Notice how direct S3 access is blocked while CloudFront OAC serves assets."
-      ]
+    // 2. Walking Training-Buddy Mascot ("Abo Seree3") with Reactive Moods, Checklist & Shortcuts
+    const ABO_CONFIG_BY_ROUTE = {
+      lobby: {
+        tips: [
+          "Pick a SaaS scenario or resume an In Progress room below!",
+          "Have a 6-char Duo invite code? Paste it in Join Duo to team up!",
+          "Try cycling the Theme button to preview Crimson Neon & Daylight!"
+        ],
+        checklist: [
+          "Sign in via Amazon Cognito or One-Click Demo Login",
+          "Choose a scenario or enter a 6-char Duo invite code",
+          "Check your Top Blind Spot before entering the War Room"
+        ],
+        shortcut: { label: "Start Cloud SaaS Deal →", href: "/setup/cloud-analytics-vendor" }
+      },
+      setup: {
+        tips: [
+          "Set realistic Fallback Guardrails—Page 3 flags live breaches against them!",
+          "Choose Duo Room (2 Players) for an invite code & private Team Huddle.",
+          "Scan the Starting Clause Brief on the right before launching."
+        ],
+        checklist: [
+          "Pick Solo Duel (private) or Duo Room (2 players)",
+          "Verify Max Risk Score <= 45 and Liability Cap >= 12 mos",
+          "Add a commercial trade-off note for Turn 3–4 leverage"
+        ],
+        shortcut: { label: "Back to Lobby →", href: "/" }
+      },
+      duel: {
+        tips: [
+          "Click Balanced Compromise to watch Turn Delta drop & flags clear!",
+          "In Duo mode, use Private Team Huddle to align before submitting to AI.",
+          "Only 5 turns max—save your best commercial trade-off for Turn 3 or 4!",
+          "Made a slip? Use Undo Last Turn (while active) to re-score cleanly."
+        ],
+        checklist: [
+          "Check Target vs Live guardrails on the left rail",
+          "Expand Playbook Hint for commercial leverage",
+          "Close Deal & Scorecard once risk drops below limit"
+        ],
+        shortcut: { label: "Jump to Redline Editor ↓", href: "#clause-text" }
+      },
+      results: {
+        tips: [
+          "Click Print / Export PDF to download your crisp executive memo!",
+          "Inspect the Before vs. After Redline Diff to review every edit.",
+          "Head to Blind-Spot Drills next to sharpen your weakest category."
+        ],
+        checklist: [
+          "Review Risk Delta & Resolved vs. Remaining Flags",
+          "Inspect the 4-Axis Radar & Concession Trajectory charts",
+          "Export Executive PDF or train your #1 Blind Spot"
+        ],
+        shortcut: { label: "Train Blind Spot →", href: "/progress" }
+      },
+      progress: {
+        tips: [
+          "Rewrite the risky vendor clause below to earn points and raise your streak!",
+          "Amber bars highlight your lowest-scoring categories—target those first."
+        ],
+        checklist: [
+          "Spot the hidden trap in the vendor draft",
+          "Add explicit numeric caps, opt-in renewal, or no-AI-training",
+          "Submit for live SageMaker RF-v3 scoring"
+        ],
+        shortcut: { label: "Leaderboard & Scanner →", href: "/leaderboard" }
+      },
+      leaderboard: {
+        tips: [
+          "Upload a .txt contract draft—it saves privately to S3 and scans live!",
+          "Direct S3 access is blocked while CloudFront OAC serves static assets."
+        ],
+        checklist: [
+          "Compare your rank & streak against top negotiators",
+          "Paste 1–3 clauses separated by blank lines to scan",
+          "Verify SSE-S3 private key path after upload"
+        ],
+        shortcut: { label: "Back to Lobby →", href: "/" }
+      }
     };
 
     let botTipIdx = 0;
@@ -218,45 +295,61 @@
       return "lobby";
     }
     function renderBotTip() {
-      const tips = BOT_TIPS_BY_ROUTE[getBotRouteKey()] || BOT_TIPS_BY_ROUTE.lobby;
-      const el = document.getElementById("engaz-bot-tip");
-      if (el) el.textContent = tips[botTipIdx % tips.length];
+      const cfg = ABO_CONFIG_BY_ROUTE[getBotRouteKey()] || ABO_CONFIG_BY_ROUTE.lobby;
+      const el = document.getElementById("abo-seree3-tip");
+      if (el) el.textContent = cfg.tips[botTipIdx % cfg.tips.length];
+      const listEl = document.getElementById("abo-checklist-panel");
+      if (listEl) {
+        listEl.innerHTML = cfg.checklist.map(item => `<div>• ${item}</div>`).join("");
+      }
+      const linkEl = document.getElementById("abo-shortcut-link");
+      if (linkEl && cfg.shortcut) {
+        linkEl.textContent = cfg.shortcut.label;
+        linkEl.setAttribute("href", cfg.shortcut.href);
+      }
     }
     function nextBotTip(ev) {
       if (ev) ev.stopPropagation();
       botTipIdx += 1;
       renderBotTip();
     }
+    function toggleAboChecklist(ev) {
+      if (ev) ev.stopPropagation();
+      const panel = document.getElementById("abo-checklist-panel");
+      const btn = document.getElementById("abo-checklist-btn");
+      if (!panel || !btn) return;
+      const nowOpen = panel.classList.toggle("hidden") === false;
+      btn.setAttribute("aria-expanded", nowOpen ? "true" : "false");
+    }
     function toggleBotBubble(ev) {
       if (ev) ev.stopPropagation();
-      const stage = document.getElementById("engaz-bot");
+      const stage = document.getElementById("abo-seree3");
+      const avatar = document.getElementById("abo-seree3-avatar");
       if (!stage) return;
-      if (stage.classList.contains("bot-open")) {
-        nextBotTip();
-      } else {
-        stage.classList.add("bot-open");
-      }
+      const open = stage.classList.toggle("bot-open");
+      if (avatar) avatar.setAttribute("aria-expanded", open ? "true" : "false");
     }
     function hideEngazBot(ev) {
       if (ev) ev.stopPropagation();
-      const stage = document.getElementById("engaz-bot");
-      const restore = document.getElementById("engaz-bot-restore");
+      const stage = document.getElementById("abo-seree3");
+      const restore = document.getElementById("abo-seree3-restore");
       if (stage) stage.style.display = "none";
       if (restore) restore.style.display = "inline-flex";
       try { localStorage.setItem("fel_engaz_bot_hidden", "1"); } catch (e) {}
     }
     function showEngazBot() {
-      const stage = document.getElementById("engaz-bot");
-      const restore = document.getElementById("engaz-bot-restore");
+      const stage = document.getElementById("abo-seree3");
+      const restore = document.getElementById("abo-seree3-restore");
       if (stage) stage.style.display = "flex";
       if (restore) restore.style.display = "none";
       try { localStorage.removeItem("fel_engaz_bot_hidden"); } catch (e) {}
     }
 
-    (function initEngazBot() {
+    (function initAboSeree3() {
       renderBotTip();
-      const stage = document.getElementById("engaz-bot");
-      const restore = document.getElementById("engaz-bot-restore");
+      const stage = document.getElementById("abo-seree3");
+      const restore = document.getElementById("abo-seree3-restore");
+      const moodEl = document.getElementById("abo-mood-label");
       if (!stage) return;
       try {
         if (localStorage.getItem("fel_engaz_bot_hidden") === "1") {
@@ -265,8 +358,23 @@
         }
       } catch (e) {}
 
+      // Reactive mood based on page risk/guardrail/403 signals
+      const hasBreach = document.querySelector(".risk-crit") !== null;
+      const hasWin = document.querySelector("[data-abo-celebrate='1']") !== null;
+      const isForbidden = document.title.includes("403") || (document.body.innerText || "").includes("Access Denied");
+      if (hasWin) {
+        stage.classList.add("abo-celebrate");
+        if (moodEl) moodEl.textContent = "Nice Win!";
+      } else if (isForbidden) {
+        stage.classList.add("abo-alert");
+        if (moodEl) moodEl.textContent = "403 Blocked!";
+      } else if (hasBreach && getBotRouteKey() === "duel") {
+        stage.classList.add("abo-alert");
+        if (moodEl) moodEl.textContent = "Guardrail Alert";
+      }
+
       if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-        stage.classList.remove("bot-walking");
+        stage.classList.remove("bot-hopping");
         return;
       }
 
@@ -275,37 +383,40 @@
       let paused = false;
       let idleUntil = 0;
 
-      stage.addEventListener("mouseenter", () => { paused = true; stage.classList.remove("bot-walking"); });
-      stage.addEventListener("mouseleave", () => { paused = false; stage.classList.remove("bot-open"); });
+      stage.addEventListener("mouseenter", () => { paused = true; stage.classList.remove("bot-hopping"); });
+      stage.addEventListener("mouseleave", () => { paused = false; });
       document.addEventListener("click", (ev) => {
-        if (!stage.contains(ev.target)) stage.classList.remove("bot-open");
+        if (!stage.contains(ev.target)) {
+          stage.classList.remove("bot-open");
+          const avatar = document.getElementById("abo-seree3-avatar");
+          if (avatar) avatar.setAttribute("aria-expanded", "false");
+        }
       });
 
       function tick(now) {
         if (stage.style.display !== "none" && !paused && !stage.classList.contains("bot-open")) {
           if (now < idleUntil) {
-            stage.classList.remove("bot-walking");
+            stage.classList.remove("bot-hopping");
           } else {
-            stage.classList.add("bot-walking");
-            const maxX = Math.max(40, window.innerWidth - 96);
-            x += dir * 0.65;
+            stage.classList.add("bot-hopping");
+            const maxX = Math.max(40, window.innerWidth - 102);
+            x += dir * 0.85;
             if (x >= maxX) {
               x = maxX;
               dir = -1;
               stage.classList.add("bot-flip");
-              idleUntil = now + 1400;
+              idleUntil = now + 1300;
             } else if (x <= 24) {
               x = 24;
               dir = 1;
               stage.classList.remove("bot-flip");
-              idleUntil = now + 1400;
-            } else if (Math.random() < 0.0025) {
-              idleUntil = now + 1800;
+              idleUntil = now + 1300;
+            } else if (Math.random() < 0.0028) {
+              idleUntil = now + 1600;
             }
             stage.style.left = x + "px";
-            // Clamp speech bubble alignment so it never clips off left/right viewport edges
-            stage.classList.toggle("bot-near-left", x < 140);
-            stage.classList.toggle("bot-near-right", x > window.innerWidth - 190);
+            stage.classList.toggle("bot-near-left", x < 150);
+            stage.classList.toggle("bot-near-right", x > window.innerWidth - 210);
           }
         }
         requestAnimationFrame(tick);
@@ -313,28 +424,69 @@
       requestAnimationFrame(tick);
     })();
 
-    // 2. Persisted Obsidian / Daylight Theme Switcher
+    // 3. Persisted 3-Theme Switcher (Obsidian -> Daylight -> Crimson Neon)
+    const THEME_ORDER = ["dark", "light", "crimson-neon"];
+    const THEME_LABELS = { dark: "Obsidian", light: "Daylight", "crimson-neon": "Crimson Neon" };
+    function getCurrentTheme() {
+      const attr = document.documentElement.getAttribute("data-theme");
+      if (attr === "light" || attr === "crimson-neon") return attr;
+      return "dark";
+    }
     function syncThemeBtn() {
       const btn = document.getElementById("theme-toggle-btn");
       if (!btn) return;
-      const isLight = document.documentElement.getAttribute("data-theme") === "light";
-      btn.textContent = isLight ? "Obsidian" : "Daylight";
+      const cur = getCurrentTheme();
+      btn.textContent = "Theme: " + (THEME_LABELS[cur] || "Obsidian");
+      btn.setAttribute("data-current-theme", cur);
     }
     function toggleTheme() {
-      const isLight = document.documentElement.getAttribute("data-theme") === "light";
-      if (isLight) {
+      const cur = getCurrentTheme();
+      const next = THEME_ORDER[(THEME_ORDER.indexOf(cur) + 1) % THEME_ORDER.length];
+      if (next === "dark") {
         document.documentElement.removeAttribute("data-theme");
-        try { localStorage.setItem("fel_engaz_theme", "dark"); } catch (e) {}
       } else {
-        document.documentElement.setAttribute("data-theme", "light");
-        try { localStorage.setItem("fel_engaz_theme", "light"); } catch (e) {}
+        document.documentElement.setAttribute("data-theme", next);
       }
+      try { localStorage.setItem("fel_engaz_theme", next); } catch (e) {}
       syncThemeBtn();
+      window.dispatchEvent(new CustomEvent("fel-theme-change", { detail: { theme: next } }));
     }
     syncThemeBtn();
 
-    // 3. Unified double-submit guard + loading state for all forms with data-loading-text
-    document.querySelectorAll("form[data-loading-text]").forEach((form) => {
+    // 5. Non-blocking Community & Milestone Toast helper + Abo Seree3 reaction sync
+    let milestoneTimer = null;
+    function showMilestoneToast(title, body, kind) {
+      const el = document.getElementById("milestone-toast");
+      const tEl = document.getElementById("milestone-toast-title");
+      const bEl = document.getElementById("milestone-toast-body");
+      if (!el || !tEl || !bEl) return;
+      tEl.textContent = title;
+      bEl.textContent = body;
+      el.classList.toggle("toast-alert", kind === "alert");
+      tEl.className = "font-mono text-[11px] font-bold uppercase tracking-wider " + (kind === "alert" ? "text-red-400" : "text-emerald-400");
+      el.classList.add("show");
+      const abo = document.getElementById("abo-seree3");
+      if (abo) {
+        abo.classList.remove("abo-celebrate", "abo-alert");
+        void abo.offsetWidth;
+        abo.classList.add(kind === "alert" ? "abo-alert" : "abo-celebrate");
+      }
+      if (milestoneTimer) clearTimeout(milestoneTimer);
+      milestoneTimer = setTimeout(() => el.classList.remove("show"), 3600);
+    }
+
+    (function triggerAutoMilestones() {
+      const celeb = document.querySelector("[data-milestone-title]");
+      if (celeb) {
+        const title = celeb.getAttribute("data-milestone-title");
+        const body = celeb.getAttribute("data-milestone-body") || "";
+        const kind = celeb.getAttribute("data-milestone-kind") || "win";
+        setTimeout(() => showMilestoneToast(title, body, kind), 550);
+      }
+    })();
+
+    // 4. Unified double-submit guard + rotating status copy for slow forms & links
+    document.querySelectorAll("form[data-loading-text], form[data-loading-steps]").forEach((form) => {
       form.addEventListener("submit", (e) => {
         if (form.dataset.submitting === "true") {
           e.preventDefault();
@@ -342,9 +494,35 @@
         }
         form.dataset.submitting = "true";
         const btn = form.querySelector("button[type='submit']");
+        const stepsRaw = form.dataset.loadingSteps || "";
+        const steps = stepsRaw ? stepsRaw.split("|").map(s => s.trim()).filter(Boolean) : [form.dataset.loadingText || "Processing..."];
         if (btn && !btn.disabled) {
           btn.disabled = true;
-          btn.innerHTML = `<span class="spinner"></span>${form.dataset.loadingText}`;
+          let idx = 0;
+          btn.innerHTML = `<span class="spinner"></span><span>${steps[0]}</span>`;
+          if (steps.length > 1) {
+            setInterval(() => {
+              idx = (idx + 1) % steps.length;
+              btn.innerHTML = `<span class="spinner"></span><span>${steps[idx]}</span>`;
+            }, 1300);
+          }
+        }
+      });
+    });
+
+    document.querySelectorAll("a[data-loading-steps]").forEach((link) => {
+      link.addEventListener("click", () => {
+        if (link.dataset.loadingActive === "true") return;
+        link.dataset.loadingActive = "true";
+        const steps = (link.dataset.loadingSteps || "").split("|").map(s => s.trim()).filter(Boolean);
+        if (!steps.length) return;
+        let idx = 0;
+        link.innerHTML = `<span class="spinner"></span><span>${steps[0]}</span>`;
+        if (steps.length > 1) {
+          setInterval(() => {
+            idx = (idx + 1) % steps.length;
+            link.innerHTML = `<span class="spinner"></span><span>${steps[idx]}</span>`;
+          }, 1250);
         }
       });
     });

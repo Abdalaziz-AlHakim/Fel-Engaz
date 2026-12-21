@@ -1,0 +1,12 @@
+{
+  "name": "fel-engaz-demo-video",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Playwright 1920x1080 commercial walkthrough recorder for Fel-Engaz",
+  "scripts": {
+    "record": "node record_demo.js"
+  },
+  "dependencies": {
+    "playwright-core": "^1.50.0"
+  }
+}

@@ -17,12 +17,37 @@
   <h1 class="page-title mt-1">Leaderboard &amp; Contract Draft Scanner</h1>
 </div>
 
+<!-- Analytics KPI Summary Strip -->
+{% set top_pts = leaderboard[0].total_points if leaderboard else 0 %}
+{% set avg_streak = ((leaderboard|map(attribute='streak_days')|sum) / (leaderboard|length))|round(1) if leaderboard else 0 %}
+<div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+  <div class="panel">
+    <div class="eyebrow">Active Negotiators</div>
+    <div class="font-mono text-2xl font-bold text-zinc-100 mt-1">{{ leaderboard|length }}</div>
+  </div>
+  <div class="panel">
+    <div class="eyebrow">Top Score</div>
+    <div class="font-mono text-2xl font-bold text-emerald-400 mt-1">{{ top_pts }} <span class="text-xs font-normal text-zinc-400">pts</span></div>
+  </div>
+  <div class="panel">
+    <div class="eyebrow">Avg Daily Streak</div>
+    <div class="font-mono text-2xl font-bold text-amber-400 mt-1">{{ avg_streak }}d</div>
+  </div>
+  <div class="panel">
+    <div class="eyebrow">S3 Storage Security</div>
+    <div class="text-sm font-semibold text-indigo-300 mt-1.5">SSE-S3 &middot; 30d Expiry</div>
+  </div>
+</div>
+
 <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
   <!-- Left: Leaderboard Table -->
   <div class="lg:col-span-6 panel">
-    <div class="flex items-center justify-between mb-4">
-      <span class="eyebrow">Top Negotiators</span>
-      <span class="font-mono text-[11px] text-zinc-500">FelEngaz_Users</span>
+    <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+      <div class="flex items-center gap-2">
+        <span class="eyebrow">Top Negotiators</span>
+        {% if active_event %}<span class="event-pill">{{ active_event.badge }}</span>{% endif %}
+      </div>
+      <span class="font-mono text-[11px] text-zinc-400">FelEngaz_Users</span>
     </div>
     <div class="overflow-x-auto">
       <table class="w-full text-sm text-left">
@@ -71,14 +96,14 @@
       <div class="px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs">{{ scan_error }}</div>
       {% endif %}
 
-      <form action="/leaderboard/upload" method="post" enctype="multipart/form-data" data-loading-text="Uploading Privately &amp; Scanning Clauses..." class="space-y-3.5">
+      <form action="/leaderboard/upload" method="post" enctype="multipart/form-data" data-loading-steps="Encrypting &amp; saving to Private S3...|Scoring clause exposure via SageMaker...|Updating negotiator profile &amp; findings..." class="space-y-3.5">
         <div>
-          <label class="eyebrow block mb-1.5">Plain-Text Draft (.txt or .md)</label>
-          <input type="file" name="draft_file" accept=".txt,.md,text/plain" class="field text-xs file:mr-3 file:py-1 file:px-2.5 file:rounded file:border-0 file:text-xs file:font-medium file:bg-zinc-800 file:text-zinc-200 hover:file:bg-zinc-700" />
+          <label for="draft-file-input" class="eyebrow block mb-1.5">Plain-Text Draft (.txt or .md)</label>
+          <input id="draft-file-input" type="file" name="draft_file" accept=".txt,.md,text/plain" class="field text-xs file:mr-3 file:py-1 file:px-2.5 file:rounded file:border-0 file:text-xs file:font-medium file:bg-zinc-800 file:text-zinc-200 hover:file:bg-zinc-700" />
         </div>
         <div>
-          <label class="eyebrow block mb-1.5">Or Paste Clauses (blank line separates clauses, max 3 scanned)</label>
-          <textarea name="draft_text" rows="5" maxlength="25000" placeholder="Paste 1 to 3 contract clauses here..." class="field font-mono text-xs leading-relaxed"></textarea>
+          <label for="draft-text-input" class="eyebrow block mb-1.5">Or Paste Clauses (blank line separates clauses, max 3 scanned)</label>
+          <textarea id="draft-text-input" name="draft_text" rows="5" maxlength="25000" placeholder="Paste 1 to 3 contract clauses here..." class="field font-mono text-xs leading-relaxed"></textarea>
         </div>
         <button type="submit" class="btn-primary w-full py-2.5">
           Upload to Private S3 &amp; Scan Clauses &rarr;

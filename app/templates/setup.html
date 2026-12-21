@@ -25,7 +25,7 @@
   </div>
 </div>
 
-<form action="/setup/{{ scenario.id }}" method="post" data-loading-text="Initializing War Room..." class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+<form action="/setup/{{ scenario.id }}" method="post" data-loading-steps="Spinning up war-room state...|Loading clause playbook &amp; guardrails...|Preparing opening stance..." class="grid grid-cols-1 lg:grid-cols-12 gap-6">
   <!-- Left Column: Mode, Role, Strategy -->
   <div class="lg:col-span-6 panel space-y-5">
     <div class="border-b border-white/[0.07] pb-3">
@@ -84,20 +84,20 @@
 
       <div class="grid grid-cols-2 gap-4">
         <div>
-          <label class="eyebrow block mb-1">Max Risk Score</label>
-          <input type="number" name="max_risk_score" value="{{ scenario.default_fallbacks.max_risk_score }}" min="10" max="90" class="field font-mono" />
+          <label for="max-risk-score" class="eyebrow block mb-1">Max Risk Score</label>
+          <input id="max-risk-score" type="number" name="max_risk_score" value="{{ scenario.default_fallbacks.max_risk_score }}" min="10" max="90" class="field font-mono" />
         </div>
         <div>
-          <label class="eyebrow block mb-1">Min Liability Cap (Mos)</label>
-          <input type="number" name="min_liability_cap_months" value="{{ scenario.default_fallbacks.min_liability_cap_months }}" min="1" max="36" class="field font-mono" />
+          <label for="min-liability-cap" class="eyebrow block mb-1">Min Liability Cap (Mos)</label>
+          <input id="min-liability-cap" type="number" name="min_liability_cap_months" value="{{ scenario.default_fallbacks.min_liability_cap_months }}" min="1" max="36" class="field font-mono" />
         </div>
         <div>
-          <label class="eyebrow block mb-1">Max Notice Window (Days)</label>
-          <input type="number" name="max_notice_days" value="{{ scenario.default_fallbacks.max_notice_days }}" min="7" max="120" class="field font-mono" />
+          <label for="max-notice-days" class="eyebrow block mb-1">Max Notice Window (Days)</label>
+          <input id="max-notice-days" type="number" name="max_notice_days" value="{{ scenario.default_fallbacks.max_notice_days }}" min="7" max="120" class="field font-mono" />
         </div>
         <div>
-          <label class="eyebrow block mb-1">Min Uptime SLA (%)</label>
-          <input type="number" step="0.05" name="min_uptime_sla_pct" value="{{ scenario.default_fallbacks.min_uptime_sla_pct }}" min="95" max="99.99" class="field font-mono" />
+          <label for="min-uptime-sla" class="eyebrow block mb-1">Min Uptime SLA (%)</label>
+          <input id="min-uptime-sla" type="number" step="0.05" name="min_uptime_sla_pct" value="{{ scenario.default_fallbacks.min_uptime_sla_pct }}" min="95" max="99.99" class="field font-mono" />
         </div>
       </div>
     </div>

@@ -37,32 +37,45 @@
   </div>
   <div class="no-print flex items-center gap-2.5">
     <button type="button" onclick="window.print()" class="btn-secondary">Print / Export PDF</button>
-    <a href="/progress" class="btn-primary">Train Blind Spot &rarr;</a>
+    <a href="/progress?focus={{ duel_focus_category }}&amp;from_duel={{ duel.duel_id }}" class="btn-primary">Train Blind Spot &rarr;</a>
     <a href="/" class="btn-secondary">Back to Lobby</a>
   </div>
 </div>
 
 <!-- 5-Metric Executive KPI Strip -->
-<div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
-  <div class="panel-elevated border-white/[0.16]">
-    <div class="eyebrow">Overall Grade</div>
-    <div class="font-mono text-3xl font-bold text-zinc-50 mt-1">{{ scorecard.overall_score }}<span class="text-xs text-zinc-500 font-normal">/100</span></div>
+<div class="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6" {% if scorecard.overall_score >= 75 or scorecard.risk_delta < 0 %}data-abo-celebrate="1"{% endif %}>
+  <div class="panel-elevated border-white/[0.16] flex flex-col justify-between">
+    <div class="flex items-center justify-between gap-1">
+      <span class="eyebrow">Overall Grade</span>
+      {% if scorecard.overall_score >= 75 %}
+        <span class="risk-badge risk-safe">Deal-Ready</span>
+      {% elif scorecard.overall_score >= 55 %}
+        <span class="risk-badge risk-warn">Needs Tuning</span>
+      {% else %}
+        <span class="risk-badge risk-crit">High Risk</span>
+      {% endif %}
+    </div>
+    <div class="font-mono text-3xl font-bold text-zinc-50 mt-1">{{ scorecard.overall_score }}<span class="text-xs text-zinc-400 font-normal">/100</span></div>
   </div>
   <div class="panel">
     <div class="eyebrow">Risk Shield</div>
     <div class="font-mono text-2xl font-bold text-emerald-400 mt-1">{{ scorecard.risk_shield }}</div>
+    <div class="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden mt-2"><div class="h-full bg-emerald-400" style="width: {{ scorecard.risk_shield }}%;"></div></div>
   </div>
   <div class="panel">
     <div class="eyebrow">Deal Value</div>
     <div class="font-mono text-2xl font-bold text-amber-400 mt-1">{{ scorecard.deal_value }}</div>
+    <div class="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden mt-2"><div class="h-full bg-amber-400" style="width: {{ scorecard.deal_value }}%;"></div></div>
   </div>
   <div class="panel">
     <div class="eyebrow">Trade-Off Eff.</div>
     <div class="font-mono text-2xl font-bold text-indigo-400 mt-1">{{ scorecard.trade_off_efficiency }}</div>
+    <div class="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden mt-2"><div class="h-full bg-indigo-400" style="width: {{ scorecard.trade_off_efficiency }}%;"></div></div>
   </div>
   <div class="panel">
     <div class="eyebrow">Execution Speed</div>
     <div class="font-mono text-2xl font-bold text-zinc-200 mt-1">{{ scorecard.speed_score }}</div>
+    <div class="w-full h-1.5 bg-zinc-800 rounded-full overflow-hidden mt-2"><div class="h-full bg-zinc-300" style="width: {{ scorecard.speed_score }}%;"></div></div>
   </div>
 </div>
 
@@ -138,6 +151,7 @@
       <thead class="text-zinc-500 border-b border-white/[0.08]">
         <tr>
           <th class="py-2 pr-4 font-medium">Turn</th>
+          <th class="py-2 pr-4 font-medium">Submitted By</th>
           <th class="py-2 pr-4 font-medium">Category</th>
           <th class="py-2 pr-4 font-medium">ML Risk</th>
           <th class="py-2 pr-4 font-medium">Outcome</th>
@@ -148,6 +162,7 @@
         {% for t in duel.turns %}
         <tr>
           <td class="py-3 pr-4 font-mono text-zinc-300">#{{ t.turn_number }}</td>
+          <td class="py-3 pr-4 font-mono text-indigo-300">{{ t.submitted_by or duel.owner_id }}</td>
           <td class="py-3 pr-4 text-zinc-300">{{ category_labels.get(t.clause_category, t.clause_category) }}</td>
           <td class="py-3 pr-4">
             <span class="risk-badge {% if t.ml_result.risk_score >= 60 %}risk-crit{% elif t.ml_result.risk_score >= 40 %}risk-warn{% else %}risk-safe{% endif %}">
@@ -167,57 +182,78 @@
 </div>
 
 <script>
-  new Chart(document.getElementById("radarChart"), {
-    type: "radar",
-    data: {
-      labels: ["Risk Shield", "Deal Value", "Trade-Off Eff.", "Speed"],
-      datasets: [{
-        label: "Score",
-        data: [{{ scorecard.risk_shield }}, {{ scorecard.deal_value }}, {{ scorecard.trade_off_efficiency }}, {{ scorecard.speed_score }}],
-        backgroundColor: "rgba(129, 140, 248, 0.18)",
-        borderColor: "#818cf8",
-        borderWidth: 2,
-        pointBackgroundColor: "#f4f4f5"
-      }]
-    },
-    options: {
-      scales: {
-        r: {
-          min: 0,
-          max: 100,
-          ticks: { color: "#71717a", backdropColor: "transparent", stepSize: 25 },
-          grid: { color: "rgba(255,255,255,0.07)" },
-          angleLines: { color: "rgba(255,255,255,0.07)" },
-          pointLabels: { color: "#d4d4d8", font: { size: 11 } }
-        }
-      },
-      plugins: { legend: { display: false } }
+  function chartPalette() {
+    const t = document.documentElement.getAttribute("data-theme") || "dark";
+    if (t === "light") {
+      return { tick: "#475569", label: "#0f172a", grid: "rgba(15,23,42,0.10)", radarBorder: "#4338ca", radarBg: "rgba(67,56,202,0.16)", lineBorder: "#b45309", lineBg: "rgba(217,119,6,0.12)" };
     }
-  });
+    if (t === "crimson-neon") {
+      return { tick: "#cbd5e1", label: "#f8fafc", grid: "rgba(255,42,85,0.18)", radarBorder: "#ff2a55", radarBg: "rgba(255,42,85,0.20)", lineBorder: "#ff4d6d", lineBg: "rgba(255,42,85,0.14)" };
+    }
+    return { tick: "#94a3b8", label: "#e4e4e7", grid: "rgba(255,255,255,0.08)", radarBorder: "#818cf8", radarBg: "rgba(129,140,248,0.18)", lineBorder: "#fbbf24", lineBg: "rgba(251,191,36,0.10)" };
+  }
 
+  let radarInst = null;
+  let riskInst = null;
   const turnLabels = [{% for t in duel.turns %}"Turn {{ t.turn_number }}",{% endfor %}];
   const turnRisks = [{% for t in duel.turns %}{{ t.ml_result.risk_score|default(50) }},{% endfor %}];
-  new Chart(document.getElementById("riskChart"), {
-    type: "line",
-    data: {
-      labels: turnLabels.length ? turnLabels : ["Baseline"],
-      datasets: [{
-        label: "Risk Score",
-        data: turnRisks.length ? turnRisks : [55],
-        borderColor: "#fbbf24",
-        backgroundColor: "rgba(251, 191, 36, 0.10)",
-        borderWidth: 2,
-        fill: true,
-        tension: 0.3
-      }]
-    },
-    options: {
-      scales: {
-        y: { min: 0, max: 100, ticks: { color: "#71717a" }, grid: { color: "rgba(255,255,255,0.06)" } },
-        x: { ticks: { color: "#a1a1aa" }, grid: { display: false } }
+
+  function renderResultCharts() {
+    const p = chartPalette();
+    if (radarInst) radarInst.destroy();
+    if (riskInst) riskInst.destroy();
+    radarInst = new Chart(document.getElementById("radarChart"), {
+      type: "radar",
+      data: {
+        labels: ["Risk Shield", "Deal Value", "Trade-Off Eff.", "Speed"],
+        datasets: [{
+          label: "Score",
+          data: [{{ scorecard.risk_shield }}, {{ scorecard.deal_value }}, {{ scorecard.trade_off_efficiency }}, {{ scorecard.speed_score }}],
+          backgroundColor: p.radarBg,
+          borderColor: p.radarBorder,
+          borderWidth: 2,
+          pointBackgroundColor: p.label
+        }]
       },
-      plugins: { legend: { display: false } }
-    }
-  });
+      options: {
+        scales: {
+          r: {
+            min: 0,
+            max: 100,
+            ticks: { color: p.tick, backdropColor: "transparent", stepSize: 25 },
+            grid: { color: p.grid },
+            angleLines: { color: p.grid },
+            pointLabels: { color: p.label, font: { size: 11, weight: "600" } }
+          }
+        },
+        plugins: { legend: { display: false } }
+      }
+    });
+
+    riskInst = new Chart(document.getElementById("riskChart"), {
+      type: "line",
+      data: {
+        labels: turnLabels.length ? turnLabels : ["Baseline"],
+        datasets: [{
+          label: "Risk Score",
+          data: turnRisks.length ? turnRisks : [55],
+          borderColor: p.lineBorder,
+          backgroundColor: p.lineBg,
+          borderWidth: 2.2,
+          fill: true,
+          tension: 0.3
+        }]
+      },
+      options: {
+        scales: {
+          y: { min: 0, max: 100, ticks: { color: p.tick }, grid: { color: p.grid } },
+          x: { ticks: { color: p.label }, grid: { display: false } }
+        },
+        plugins: { legend: { display: false } }
+      }
+    });
+  }
+  renderResultCharts();
+  window.addEventListener("fel-theme-change", renderResultCharts);
 </script>
 {% endblock %}

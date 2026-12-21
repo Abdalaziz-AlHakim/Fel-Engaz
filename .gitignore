@@ -31,3 +31,7 @@ aws-credentials*
 Thumbs.db
 .vscode/
 .idea/
+
+# Demo video captures & Node modules
+demo-video/videos/
+demo-video/node_modules/

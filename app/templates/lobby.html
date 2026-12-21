@@ -13,6 +13,21 @@
   </p>
 </details>
 
+<!-- Active Seasonal / Community Event Banner -->
+{% if active_event %}
+<section class="no-print event-banner flex flex-wrap items-center justify-between gap-3 text-xs">
+  <div class="flex flex-wrap items-center gap-2.5">
+    <span class="event-pill"><span class="w-1.5 h-1.5 rounded-full bg-current"></span>{{ active_event.badge }}</span>
+    <span class="text-zinc-200 font-medium">{{ active_event.tagline }}</span>
+  </div>
+  {% if is_authenticated and current_user.streak_days >= 3 %}
+    <span class="font-mono text-[11px] text-emerald-400">Streak Milestone Active: {{ current_user.streak_days }}d</span>
+  {% else %}
+    <a href="/setup/cloud-analytics-vendor" class="font-mono text-[11px] text-indigo-300 hover:underline">Join Event Sprint &rarr;</a>
+  {% endif %}
+</section>
+{% endif %}
+
 <!-- Platform Command Strip (Live DynamoDB Aggregate Telemetry) -->
 <section class="mb-5 px-4 py-2.5 rounded-xl bg-[#111114] border border-white/[0.08] flex flex-wrap items-center justify-between gap-4 text-xs">
   <div class="flex items-center gap-2">

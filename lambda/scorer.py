@@ -97,7 +97,18 @@ def extract_features(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     auto_renew_flag = payload.get("auto_renew_flag")
     if auto_renew_flag is None or auto_renew_flag == "":
-        if any(k in lower for k in ["does not automatically renew", "without auto-renewal", "no automatic renewal"]):
+        if any(
+            k in lower
+            for k in [
+                "does not automatically renew",
+                "shall not automatically renew",
+                "will not automatically renew",
+                "not automatically renew",
+                "without auto-renewal",
+                "no automatic renewal",
+                "no auto-renewal",
+            ]
+        ):
             auto_renew_flag = 0
         elif any(k in lower for k in ["auto-renew", "automatically renew", "auto-renews"]):
             auto_renew_flag = 1
@@ -106,7 +117,22 @@ def extract_features(payload: Dict[str, Any]) -> Dict[str, Any]:
 
     data_training_flag = payload.get("data_training_flag")
     if data_training_flag is None or data_training_flag == "":
-        if any(k in lower for k in ["never use customer data to train", "prohibits ai model training", "does not train", "zero secondary data usage"]):
+        if (
+            any(
+                k in lower
+                for k in [
+                    "never use customer data to train",
+                    "prohibits ai model training",
+                    "does not train",
+                    "zero secondary data usage",
+                    "zero ai training",
+                ]
+            )
+            or re.search(
+                r"\b(?:never|shall\s+not|will\s+not|not|prohibit\w*|no)\b.{0,55}\b(?:train|fine-tune)\b",
+                lower,
+            )
+        ):
             data_training_flag = 0
         elif any(k in lower for k in ["train", "fine-tune", "machine learning", "commercialize", "resell", "data broker"]):
             data_training_flag = 1

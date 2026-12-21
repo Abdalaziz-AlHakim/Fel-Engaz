@@ -13,6 +13,7 @@ import hmac
 import json
 import os
 import re
+import secrets
 import time
 from typing import Any, Dict, Optional, Tuple
 
@@ -23,9 +24,9 @@ from app.aws_clients import AWS_REGION, sanitize_user_id
 
 COGNITO_USER_POOL_ID = os.environ.get("COGNITO_USER_POOL_ID", "").strip()
 COGNITO_CLIENT_ID = os.environ.get("COGNITO_CLIENT_ID", "").strip()
-SESSION_SECRET = os.environ.get(
-    "SESSION_SECRET", "fel-engaz-mvp-hmac-signing-key-eu-north-1"
-).encode("utf-8")
+_RAW_SECRET = os.environ.get("SESSION_SECRET", "").strip()
+SESSION_SECRET = (_RAW_SECRET if len(_RAW_SECRET) >= 32 else secrets.token_hex(32)).encode("utf-8")
+COOKIE_SECURE = os.environ.get("COOKIE_SECURE", "false").strip().lower() == "true"
 
 SESSION_COOKIE_NAME = "fel_engaz_session"
 SESSION_TTL_SECONDS = 86400 * 7  # 7 days
@@ -143,9 +144,9 @@ def register_with_cognito(
             return False, "An account with that username already exists. Try signing in instead."
         if code == "InvalidPasswordException":
             return False, "Password does not meet Cognito complexity requirements (8+ chars, upper, lower, digit)."
-        return False, f"Cognito registration error ({code}): {msg}"
-    except Exception as exc:
-        return False, f"Registration temporarily unavailable: {exc}"
+        return False, f"Cognito registration could not be completed ({code}). Please check your inputs."
+    except Exception:
+        return False, "Registration is temporarily unavailable. Please try again shortly."
 
 
 def login_with_cognito(
@@ -198,5 +199,5 @@ def login_with_cognito(
         if code == "UserNotConfirmedException":
             return False, {}, "User account is not confirmed yet."
         return False, {}, f"Sign-in error ({code}). Please try again."
-    except Exception as exc:
-        return False, {}, f"Authentication service error: {exc}"
+    except Exception:
+        return False, {}, "Authentication service is temporarily unavailable. Please try again."

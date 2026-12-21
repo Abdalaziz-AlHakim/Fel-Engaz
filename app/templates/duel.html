@@ -22,11 +22,9 @@
       <span>&middot;</span>
       <span class="px-1.5 py-0.5 rounded bg-white/[0.06] text-zinc-300">{{ duel.mode|upper }}</span>
       <span>&middot;</span>
-      {% if is_seat_owner %}
-        <span class="text-emerald-400">Seat Owner ({{ duel.user_id }})</span>
-      {% else %}
-        <span class="text-amber-400">Shared Room (Owner: {{ duel.user_id }})</span>
-      {% endif %}
+      <span class="text-indigo-300">Signed in: {{ current_user.user_id }}</span>
+      <span>&middot;</span>
+      <span class="text-zinc-400">Host: {{ duel.owner_id }}</span>
     </div>
     <h1 class="page-title mt-1">{{ duel.scenario_title }}</h1>
   </div>
@@ -41,11 +39,11 @@
       &middot; Elapsed <span id="duel-timer" class="text-emerald-400">00:00</span>
     </div>
     {% if duel.turns and not duel.scored_user_update %}
-    <form action="/duel/{{ duel.duel_id }}/undo" method="post" class="inline">
+    <form action="/duel/{{ duel.duel_id }}/undo" method="post" data-loading-steps="Reverting last turn...|Syncing Deal Ledger..." class="inline">
       <button type="submit" class="btn-secondary text-xs">Undo Last Turn</button>
     </form>
     {% endif %}
-    <a href="/results/{{ duel.duel_id }}" class="btn-primary">
+    <a href="/results/{{ duel.duel_id }}" data-loading-steps="Aggregating turn risk trajectory...|Computing concession & guardrail scores...|Building executive scorecard..." class="btn-primary">
       Close Deal &amp; Scorecard &rarr;
     </a>
   </div>
@@ -57,7 +55,7 @@
   <div class="flex flex-wrap items-center gap-3">
     <span class="eyebrow text-indigo-300">Duo Room</span>
     <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#09090b] border border-indigo-400/40 font-mono text-zinc-100">
-      <span>Code: <strong id="duo-invite-code" class="tracking-widest text-indigo-300">{{ duel.invite_code }}</strong></span>
+      <button type="button" onclick="copyInviteCode()" class="hover:text-indigo-200 transition" title="Click to copy invite code">Code: <strong id="duo-invite-code" class="tracking-widest text-indigo-300">{{ duel.invite_code }}</strong></button>
       <button type="button" onclick="copyInviteCode()" id="copy-code-btn" class="ml-1 px-1.5 py-0.5 rounded bg-indigo-500/25 hover:bg-indigo-500/40 text-[10px] text-indigo-200">Copy</button>
     </div>
     <div id="duo-participants-list" class="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
@@ -71,18 +69,20 @@
   </div>
   <div class="flex items-center gap-2.5">
     <span id="duo-turn-badge" class="font-mono text-[11px] px-2.5 py-1 rounded-md {% if is_turn_holder %}bg-emerald-500/15 border border-emerald-500/30 text-emerald-300{% else %}bg-amber-500/15 border border-amber-500/30 text-amber-300{% endif %}">
-      {% if is_turn_holder %}Your Turn ({{ current_user.user_id }}){% else %}Active Pen: {{ duel.turn_holder }}{% endif %}
+      {% if is_turn_holder %}Your Turn ({{ current_user.user_id }}){% else %}Teammate's Turn: {{ duel.turn_holder }}{% endif %}
     </span>
-    {% if not is_turn_holder %}
-    <form action="/duel/{{ duel.duel_id }}/claim-seat" method="post" class="inline">
+    <form id="take-turn-form" action="/duel/{{ duel.duel_id }}/claim-seat" method="post" data-loading-steps="Transferring active pen...|Syncing Duo room..." class="{% if is_turn_holder %}hidden{% else %}inline{% endif %}">
       <button type="submit" class="btn-secondary text-xs py-1 px-2.5">Take Turn</button>
     </form>
-    {% endif %}
   </div>
+</div>
+<div id="duo-session-warn" class="hidden mb-4 px-4 py-2.5 rounded-lg bg-amber-500/15 border border-amber-500/35 text-amber-300 text-xs font-mono">
+  Session changed in another tab of this browser profile &mdash; refresh or use an Incognito window for 2-player Duo testing.
 </div>
 <div id="duo-sync-banner" class="hidden mb-4 px-4 py-2.5 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-xs font-mono">
   New turn recorded by teammate &mdash; syncing negotiation room...
 </div>
+<div id="copy-toast" class="copy-toast no-print" role="status" aria-live="polite">Copied!</div>
 {% endif %}
 
 {% if notice_msg %}
@@ -149,7 +149,7 @@
           </div>
 
           {% if latest_turn.prev_risk_score is not none %}
-          <div class="mt-2.5 pt-2.5 border-t border-white/[0.06] flex items-center justify-between text-[11px] font-mono">
+          <div class="mt-2.5 pt-2.5 border-t border-white/[0.06] flex items-center justify-between text-[11px] font-mono" {% if latest_turn.risk_delta < 0 %}data-abo-celebrate="1"{% endif %} {% if latest_turn.risk_delta <= -15 %}data-milestone-title="Major Risk Drop ({{ latest_turn.risk_delta }} pts)" data-milestone-body="Strong redline! Clause exposure dropped from {{ latest_turn.prev_risk_score }} to {{ rscore }}." data-milestone-kind="win"{% endif %}>
             <span class="text-zinc-500">Turn Delta</span>
             <span class="{% if latest_turn.risk_delta < 0 %}text-emerald-400{% elif latest_turn.risk_delta > 0 %}text-red-400{% else %}text-zinc-400{% endif %}">
               {{ latest_turn.prev_risk_score }} &rarr; {{ rscore }} ({% if latest_turn.risk_delta > 0 %}+{% endif %}{{ latest_turn.risk_delta }})
@@ -302,7 +302,7 @@
         <span class="font-mono text-[11px] text-zinc-400">Turn {{ duel.current_turn + 1 }} of {{ max_turns }}</span>
       </div>
 
-      <form action="/duel/{{ duel.duel_id }}/submit" method="post" data-loading-text="Evaluating with SageMaker &amp; Counterparty AI..." class="space-y-4">
+      <form id="duel-submit-form" action="/duel/{{ duel.duel_id }}/submit" method="post" data-loading-steps="Reading your defense...|Scanning risk delta &amp; guardrails...|Counterparty counsel weighing trade-offs...|Drafting counter-redline response..." class="space-y-4">
         <div>
           <label for="clause-select" class="eyebrow block mb-1.5">Select Clause</label>
           <select id="clause-select" name="clause_id" onchange="loadClausePreset()" class="field">
@@ -317,8 +317,17 @@
         <div>
           <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
             <label for="clause-text" class="eyebrow">Clause Redline Text</label>
-            <div class="flex items-center gap-1.5 text-[11px]">
-              <span class="text-zinc-500">Quick fill:</span>
+            <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span class="text-zinc-400">Presets:</span>
+              <button type="button" onclick="applyNamedPreset('cap_12m')" class="px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-300 border border-indigo-400/30 hover:bg-indigo-500/20 transition">
+                Cap Liability at 12 Mo
+              </button>
+              <button type="button" onclick="applyNamedPreset('drop_autorenew')" class="px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-300 border border-indigo-400/30 hover:bg-indigo-500/20 transition">
+                Drop Auto-Renewal
+              </button>
+              <button type="button" onclick="applyNamedPreset('ai_opt_out')" class="px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-300 border border-indigo-400/30 hover:bg-indigo-500/20 transition">
+                Add AI Training Opt-Out
+              </button>
               <button type="button" onclick="applyQuickFill('balanced')" class="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/25 hover:bg-emerald-500/20 transition">
                 Balanced Compromise
               </button>
@@ -327,7 +336,13 @@
               </button>
             </div>
           </div>
-          <textarea id="clause-text" name="clause_text" rows="5" maxlength="3000" required class="field font-mono text-[13px] leading-relaxed">{{ duel.clauses[0].clause_text if duel.clauses else '' }}</textarea>
+          <textarea id="clause-text" name="clause_text" rows="5" maxlength="3000" required oninput="updateClauseMeta()" class="field font-mono text-[13px] leading-relaxed">{{ duel.clauses[0].clause_text if duel.clauses else '' }}</textarea>
+          <div class="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+            <span class="text-zinc-400">
+              <span id="clause-char-count">0</span> / 3000 chars &middot; Turns left: <strong class="text-zinc-200">{{ max_turns - duel.current_turn }}/{{ max_turns }}</strong>
+            </span>
+            <span id="risk-kw-pill" class="hidden px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 text-[10px]"></span>
+          </div>
         </div>
 
         <div>
@@ -351,6 +366,49 @@
           Submit Turn {{ duel.current_turn + 1 }} of {{ max_turns }} &rarr;
         </button>
       </form>
+    </div>
+
+    <!-- Interactive Counterparty Thinking Panel (shown live while SageMaker + Groq evaluate) -->
+    <div id="counterparty-thinking" class="hidden no-print thinking-stage space-y-3.5" role="status" aria-live="polite">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-red-400 animate-pulse"></span>
+          <span class="eyebrow text-zinc-200">{{ duel.counterparty }} Counsel Evaluating</span>
+        </div>
+        <span id="thinking-status-copy" class="font-mono text-xs text-indigo-300 font-semibold">Reading your defense...</span>
+      </div>
+
+      <div class="thinking-radar-track" aria-hidden="true">
+        <div class="thinking-radar-bar"></div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="thinking-node"><span class="thinking-node-dot"></span>SageMaker RF-v3</span>
+        <span class="thinking-node"><span class="thinking-node-dot"></span>Guardrail Check</span>
+        <span class="thinking-node"><span class="thinking-node-dot"></span>Groq Counsel AI</span>
+      </div>
+
+      <!-- Interactive Tabs while waiting -->
+      <div class="flex flex-wrap items-center gap-2 pt-1">
+        <button type="button" onclick="toggleThinkingDrawer('stance')" class="px-2.5 py-1 rounded-md bg-[#09090b] border border-white/[0.12] hover:border-indigo-400 text-[11px] font-mono text-zinc-200">
+          Inspect Counterparty Stance
+        </button>
+        <button type="button" onclick="toggleThinkingDrawer('guardrails')" class="px-2.5 py-1 rounded-md bg-[#09090b] border border-white/[0.12] hover:border-emerald-400 text-[11px] font-mono text-zinc-200">
+          View Guardrail Target
+        </button>
+      </div>
+
+      <div id="thinking-drawer-stance" class="hidden rounded-lg bg-[#09090b] border border-white/[0.08] p-3 text-xs text-zinc-300 space-y-1">
+        <div class="eyebrow text-amber-300">Counterparty Playbook ({{ duel.counterparty }})</div>
+        <p class="leading-relaxed">On Turns 1&ndash;2, vendor counsel defends hard floors (low liability caps &amp; auto-renewal) unless you offer a commercial trade-off such as annual upfront billing or multi-year commitment. On Turns 3&ndash;5, concessions unlock if your redline is balanced.</p>
+      </div>
+
+      <div id="thinking-drawer-guardrails" class="hidden rounded-lg bg-[#09090b] border border-white/[0.08] p-3 text-xs font-mono text-zinc-300 grid grid-cols-2 gap-2">
+        <div>Max Risk: <strong class="text-emerald-300">&lt;= {{ duel.fallback_rules.max_risk_score }}</strong></div>
+        <div>Min Cap: <strong class="text-emerald-300">&gt;= {{ duel.fallback_rules.min_liability_cap_months }} mos</strong></div>
+        <div>Max Notice: <strong class="text-emerald-300">&lt;= {{ duel.fallback_rules.max_notice_days }} days</strong></div>
+        <div>Min SLA: <strong class="text-emerald-300">&gt;= {{ duel.fallback_rules.min_uptime_sla_pct }}%</strong></div>
+      </div>
     </div>
     {% endif %}
 
@@ -407,11 +465,18 @@
       <div class="divide-y divide-white/[0.06]">
         {% for t in duel.turns|reverse %}
         <div class="py-3 first:pt-0 last:pb-0 space-y-1">
-          <div class="flex items-center justify-between gap-2 text-xs">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span class="font-mono text-zinc-300">Turn #{{ t.turn_number }} &middot; {{ category_labels.get(t.clause_category, t.clause_category) }}{% if t.submitted_by %} &middot; <span class="text-indigo-300">by {{ t.submitted_by }}</span>{% endif %}</span>
-            <span class="risk-badge {% if t.ml_result.risk_score >= 60 %}risk-crit{% elif t.ml_result.risk_score >= 40 %}risk-warn{% else %}risk-safe{% endif %}">
-              {{ t.ml_result.risk_score }}/100 {{ t.ml_result.risk_label }}
-            </span>
+            <div class="flex flex-wrap items-center gap-1.5">
+              {% if t.risk_delta is not none %}
+                <span class="font-mono text-[10px] px-2 py-0.5 rounded {% if t.risk_delta < 0 %}bg-emerald-500/15 border border-emerald-500/30 text-emerald-300{% elif t.risk_delta > 0 %}bg-red-500/15 border border-red-500/30 text-red-300{% else %}bg-white/[0.06] border border-white/[0.10] text-zinc-400{% endif %}">
+                  {% if t.risk_delta > 0 %}+{% endif %}{{ t.risk_delta }} pts{% if t.resolved_flags %} &middot; {{ t.resolved_flags|length }} flag{% if t.resolved_flags|length != 1 %}s{% endif %} resolved{% endif %}
+                </span>
+              {% endif %}
+              <span class="risk-badge {% if t.ml_result.risk_score >= 60 %}risk-crit{% elif t.ml_result.risk_score >= 40 %}risk-warn{% else %}risk-safe{% endif %}">
+                {{ t.ml_result.risk_score }}/100 {{ t.ml_result.risk_label }}
+              </span>
+            </div>
           </div>
           <p class="text-xs text-zinc-400">{{ t.negotiation.counterparty_reply }}</p>
         </div>
@@ -438,6 +503,7 @@
     const lEl = document.getElementById("hint-leverage");
     if (pEl && hint) pEl.textContent = hint.principle;
     if (lEl && hint) lEl.textContent = hint.leverage;
+    if (typeof updateClauseMeta === "function") updateClauseMeta();
   }
 
   const QUICK_FILLS = {
@@ -495,19 +561,116 @@
     }
   };
 
+  const NAMED_PRESETS = {
+    cap_12m: {
+      category: "liability",
+      clause: "Each party's aggregate liability under this Agreement shall be mutually capped at 12 months of fees paid or payable in the preceding twelve (12) months, with mutual carve-outs for gross negligence, willful misconduct, and third-party IP indemnification.",
+      pitch: "We can approve annual upfront billing in exchange for a market-standard 12-month mutual liability cap."
+    },
+    drop_autorenew: {
+      category: "auto_renewal",
+      clause: "This Agreement shall not automatically renew. Any renewal requires Customer's explicit written opt-in at least 30 days prior to expiration, with renewal price uplifts capped at 5%.",
+      pitch: "We will commit to an initial 12-month term if automatic renewal is replaced with 30-day written opt-in."
+    },
+    ai_opt_out: {
+      category: "data_ip",
+      clause: "Customer retains sole and exclusive ownership of all Customer Data and derived outputs. Provider shall never use Customer Data, prompts, or usage telemetry to train or fine-tune external or shared AI models.",
+      pitch: "Explicit AI training opt-out and tenant data isolation are required for our InfoSec sign-off."
+    }
+  };
+
+  const RISKY_KEYWORDS = [
+    "unlimited liability", "sole discretion", "auto-renew", "automatically renew",
+    "unilateral", "without notice", "no refund", "zero liability", "train external", "irrevocable"
+  ];
+
+  function updateClauseMeta() {
+    const ta = document.getElementById("clause-text");
+    const cnt = document.getElementById("clause-char-count");
+    const pill = document.getElementById("risk-kw-pill");
+    if (!ta) return;
+    const val = ta.value || "";
+    if (cnt) cnt.textContent = String(val.length);
+    if (pill) {
+      const low = val.toLowerCase();
+      const hits = RISKY_KEYWORDS.filter(k => low.includes(k));
+      if (hits.length) {
+        pill.textContent = "Risk terms in draft: " + hits.slice(0, 3).join(", ");
+        pill.classList.remove("hidden");
+      } else {
+        pill.classList.add("hidden");
+      }
+    }
+  }
+
+  function applyNamedPreset(key) {
+    const p = NAMED_PRESETS[key];
+    if (!p) return;
+    document.getElementById("clause-category").value = p.category;
+    document.getElementById("clause-text").value = p.clause;
+    document.getElementById("user-proposal").value = p.pitch;
+    updateClauseMeta();
+  }
+
   function applyQuickFill(mode) {
     const cat = document.getElementById("clause-category").value || "liability";
     const preset = (QUICK_FILLS[mode] && QUICK_FILLS[mode][cat]) || QUICK_FILLS[mode].liability;
     document.getElementById("clause-text").value = preset.clause;
     document.getElementById("user-proposal").value = preset.pitch;
+    updateClauseMeta();
   }
 
   function applyProposedRedline() {
     const el = document.getElementById("proposed-redline-text");
     if (el) {
       document.getElementById("clause-text").value = el.textContent.trim();
+      updateClauseMeta();
     }
   }
+  updateClauseMeta();
+
+  // Interactive Counterparty Thinking Panel trigger on Turn Submit
+  const THINKING_STEPS = [
+    "Reading your defense...",
+    "Scanning risk delta & guardrails...",
+    "Counterparty counsel weighing trade-offs...",
+    "Drafting counter-redline response..."
+  ];
+  function toggleThinkingDrawer(which) {
+    const s = document.getElementById("thinking-drawer-stance");
+    const g = document.getElementById("thinking-drawer-guardrails");
+    if (which === "stance" && s) {
+      s.classList.toggle("hidden");
+      if (g) g.classList.add("hidden");
+    } else if (which === "guardrails" && g) {
+      g.classList.toggle("hidden");
+      if (s) s.classList.add("hidden");
+    }
+  }
+  (function initThinkingStage() {
+    const form = document.getElementById("duel-submit-form");
+    const panel = document.getElementById("counterparty-thinking");
+    const statusEl = document.getElementById("thinking-status-copy");
+    if (!form || !panel) return;
+    form.addEventListener("submit", () => {
+      panel.classList.remove("hidden");
+      panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      let stepIdx = 0;
+      if (statusEl) statusEl.textContent = THINKING_STEPS[0];
+      setInterval(() => {
+        stepIdx = (stepIdx + 1) % THINKING_STEPS.length;
+        if (statusEl) statusEl.textContent = THINKING_STEPS[stepIdx];
+      }, 1250);
+      // Put Abo Seree3 into focused listening pose while counterparty evaluates
+      const abo = document.getElementById("abo-seree3");
+      const mood = document.getElementById("abo-mood-label");
+      if (abo) {
+        abo.classList.remove("bot-hopping", "abo-celebrate", "abo-alert");
+        abo.classList.add("abo-listening");
+      }
+      if (mood) mood.textContent = "Listening...";
+    });
+  })();
 
   let elapsed = Math.max(0, Math.floor(Date.now() / 1000) - {{ duel.started_epoch }});
   function renderTimer() {
@@ -528,10 +691,33 @@
   function copyInviteCode() {
     const code = "{{ duel.invite_code }}";
     const btn = document.getElementById("copy-code-btn");
-    if (navigator.clipboard && code) {
-      navigator.clipboard.writeText(code).then(() => {
-        if (btn) { btn.textContent = "Copied!"; setTimeout(() => { btn.textContent = "Copy"; }, 1800); }
-      }).catch(() => {});
+    const toast = document.getElementById("copy-toast");
+    const finish = () => {
+      if (btn) { btn.textContent = "Copied!"; setTimeout(() => { btn.textContent = "Copy"; }, 2000); }
+      if (toast) {
+        toast.textContent = `Copied! Duo Invite Code: ${code}`;
+        toast.classList.add("show");
+        setTimeout(() => toast.classList.remove("show"), 2000);
+      }
+    };
+    if (navigator.clipboard && window.isSecureContext && code) {
+      navigator.clipboard.writeText(code).then(finish).catch(() => {
+        const tmp = document.createElement("textarea");
+        tmp.value = code;
+        document.body.appendChild(tmp);
+        tmp.select();
+        try { document.execCommand("copy"); } catch (e) {}
+        document.body.removeChild(tmp);
+        finish();
+      });
+    } else if (code) {
+      const tmp = document.createElement("textarea");
+      tmp.value = code;
+      document.body.appendChild(tmp);
+      tmp.select();
+      try { document.execCommand("copy"); } catch (e) {}
+      document.body.removeChild(tmp);
+      finish();
     }
   }
 
@@ -574,19 +760,35 @@
   }
 
   let knownTurnCount = {{ duel.turns|length }};
+  let knownParticipantCount = {{ duel.participants|length }};
   const currentViewerId = "{{ current_user.user_id }}";
   setInterval(async () => {
     try {
       const resp = await fetch("/duel/{{ duel.duel_id }}/state", { cache: "no-store" });
       if (!resp.ok) return;
       const st = await resp.json();
+
+      // Detect if the user switched accounts in another tab of the same browser profile
+      const sessWarn = document.getElementById("duo-session-warn");
+      if (sessWarn && st.viewer_id && st.viewer_id !== currentViewerId) {
+        sessWarn.classList.remove("hidden");
+      }
+
       renderHuddleMessages(st.team_messages || []);
 
       const pBox = document.getElementById("duo-participants-list");
       if (pBox && Array.isArray(st.participants)) {
-        let htmlStr = st.participants.map(p =>
-          `<span class="px-2 py-0.5 rounded bg-white/[0.08] text-zinc-200">${escapeHtml(p.user_id)} <span class="text-zinc-400">(${escapeHtml(p.role)})</span></span>`
-        ).join("");
+        if (st.participants.length > knownParticipantCount) {
+          knownParticipantCount = st.participants.length;
+          const newest = st.participants[st.participants.length - 1];
+          if (typeof showMilestoneToast === "function" && newest) {
+            showMilestoneToast("Duo Teammate Joined!", `${newest.user_id} entered as ${newest.role}. Use Team Huddle to coordinate!`, "win");
+          }
+        }
+        let htmlStr = st.participants.map(p => {
+          const isMe = p.user_id === currentViewerId;
+          return `<span class="px-2 py-0.5 rounded ${isMe ? 'bg-indigo-500/25 border border-indigo-400/40 text-indigo-200' : 'bg-white/[0.08] text-zinc-200'}">${escapeHtml(p.user_id)}${isMe ? ' (You)' : ''} <span class="text-zinc-400">(${escapeHtml(p.role)})</span></span>`;
+        }).join("");
         if (st.participants.length < 2) {
           htmlStr += '<span class="px-2 py-0.5 rounded border border-dashed border-white/[0.18] text-zinc-400">Waiting for teammate...</span>';
         }
@@ -594,10 +796,21 @@
       }
 
       const tBadge = document.getElementById("duo-turn-badge");
+      const takeForm = document.getElementById("take-turn-form");
       if (tBadge && st.turn_holder) {
-        tBadge.textContent = st.turn_holder === currentViewerId
+        const myTurn = st.turn_holder === currentViewerId;
+        tBadge.textContent = myTurn
           ? `Your Turn (${currentViewerId})`
-          : `Active Pen: ${st.turn_holder}`;
+          : `Teammate's Turn: ${st.turn_holder}`;
+        tBadge.className = "font-mono text-[11px] px-2.5 py-1 rounded-md " + (
+          myTurn
+            ? "bg-emerald-500/15 border border-emerald-500/30 text-emerald-300"
+            : "bg-amber-500/15 border border-amber-500/30 text-amber-300"
+        );
+        if (takeForm) {
+          takeForm.classList.toggle("hidden", myTurn);
+          takeForm.classList.toggle("inline", !myTurn);
+        }
       }
 
       if (typeof st.turn_count === "number" && st.turn_count !== knownTurnCount) {

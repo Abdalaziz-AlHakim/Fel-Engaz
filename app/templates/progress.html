@@ -12,24 +12,42 @@
   </p>
 </details>
 
-<div class="pb-5 mb-6 border-b border-white/[0.08]">
-  <div class="eyebrow">Targeted Practice</div>
-  <h1 class="page-title mt-1">Streaks &amp; Blind-Spot Drills</h1>
+<div class="pb-5 mb-6 border-b border-white/[0.08] flex flex-wrap items-end justify-between gap-3">
+  <div>
+    <div class="eyebrow">Targeted Practice &middot; {{ current_user.user_id }}</div>
+    <h1 class="page-title mt-1">Streaks &amp; Blind-Spot Drills</h1>
+  </div>
+  {% if from_duel %}
+  <a href="/results/{{ from_duel }}" class="btn-secondary text-xs">&larr; Return to Scorecard ({{ from_duel }})</a>
+  {% endif %}
 </div>
+
+{% if from_duel %}
+<div class="mb-5 px-4 py-2.5 rounded-lg bg-indigo-500/10 border border-indigo-400/30 text-indigo-200 text-xs">
+  <strong>Focused Blind-Spot Drill:</strong> Targeted from completed duel <code class="font-mono">{{ from_duel }}</code> &mdash; practicing <strong>{{ category_labels.get(active_drill_category, active_drill_category) }}</strong> for <strong>{{ current_user.user_id }}</strong> (your completed scorecard remains locked &amp; preserved).
+</div>
+{% endif %}
 
 <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
   <!-- Left: Mastery Stats + Chart -->
   <div class="lg:col-span-6 space-y-5">
-    <div class="grid grid-cols-2 gap-4">
+    {% set vals = current_user.category_scores.values()|list %}
+    {% set avg_mastery = ((vals|sum) / (vals|length))|round|int if vals else 65 %}
+    <div class="grid grid-cols-3 gap-3.5">
       <div class="panel">
         <div class="eyebrow">Active Streak</div>
-        <div class="font-mono text-3xl font-bold text-emerald-400 mt-1">{{ current_user.streak_days }}d</div>
-        <div class="text-xs text-zinc-500 mt-0.5">{{ current_user.total_points }} total pts</div>
+        <div class="font-mono text-2xl font-bold text-emerald-400 mt-1">{{ current_user.streak_days }}d</div>
+        <div class="text-[11px] text-zinc-400 mt-0.5">{{ current_user.total_points }} pts</div>
       </div>
       <div class="panel">
-        <div class="eyebrow">#1 Weakest Category</div>
-        <div class="text-base font-semibold text-amber-400 mt-1.5">{{ category_labels.get(weakest_category, weakest_category) }}</div>
-        <div class="text-xs text-zinc-500 mt-0.5">Prioritized below</div>
+        <div class="eyebrow">Avg Mastery</div>
+        <div class="font-mono text-2xl font-bold text-indigo-400 mt-1">{{ avg_mastery }}<span class="text-xs text-zinc-400 font-normal">/100</span></div>
+        <div class="text-[11px] text-zinc-400 mt-0.5">6 categories</div>
+      </div>
+      <div class="panel">
+        <div class="eyebrow">#1 Blind Spot</div>
+        <div class="text-sm font-semibold text-amber-400 mt-1.5 leading-snug">{{ category_labels.get(weakest_category, weakest_category) }}</div>
+        <a href="/setup/cloud-analytics-vendor" class="text-[11px] text-indigo-300 hover:underline mt-1 inline-block">Practice in Duel &rarr;</a>
       </div>
     </div>
 
@@ -44,7 +62,7 @@
     <div class="panel space-y-4">
       <div>
         <div class="eyebrow">Live Micro-Drill</div>
-        <h2 class="text-base font-semibold text-zinc-100 mt-0.5">{{ category_labels.get(weakest_category, weakest_category) }}</h2>
+        <h2 class="text-base font-semibold text-zinc-100 mt-0.5">{{ category_labels.get(active_drill_category, active_drill_category) }}</h2>
         <p class="text-xs text-zinc-400 mt-1">Rewrite the aggressive vendor clause below into a balanced enterprise clause. Scored live via SageMaker Serverless.</p>
       </div>
 
@@ -57,8 +75,9 @@
       <div class="px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs">{{ error_msg }}</div>
       {% endif %}
 
-      <form action="/progress/drill" method="post" data-loading-text="Scoring Drill via SageMaker..." class="space-y-3">
-        <input type="hidden" name="clause_category" value="{{ weakest_category }}" />
+      <form action="/progress/drill" method="post" data-loading-steps="Scoring clause exposure...|Evaluating risk flags via SageMaker...|Updating negotiator streak &amp; mastery..." class="space-y-3">
+        <input type="hidden" name="clause_category" value="{{ active_drill_category }}" />
+        <input type="hidden" name="from_duel" value="{{ from_duel or '' }}" />
         <label for="redline-text" class="eyebrow block">Your Balanced Redline</label>
         <textarea id="redline-text" name="redline_text" rows="4" maxlength="3000" required placeholder="Draft a safer, balanced enterprise clause..." class="field font-mono text-xs leading-relaxed">{{ submitted_redline or "" }}</textarea>
         <button type="submit" class="btn-primary w-full py-2.5">
@@ -92,24 +111,35 @@
       {{ v }},
     {% endfor %}
   ];
-  new Chart(document.getElementById("masteryChart"), {
-    type: "bar",
-    data: {
-      labels: catLabels,
-      datasets: [{
-        data: catValues,
-        backgroundColor: catValues.map(v => v < 65 ? "rgba(251, 191, 36, 0.75)" : "rgba(129, 140, 248, 0.72)"),
-        borderRadius: 5,
-        barThickness: 26
-      }]
-    },
-    options: {
-      scales: {
-        y: { min: 0, max: 100, ticks: { color: "#71717a" }, grid: { color: "rgba(255,255,255,0.06)" } },
-        x: { ticks: { color: "#a1a1aa", font: { size: 10 } }, grid: { display: false } }
+  let masteryInst = null;
+  function renderMasteryChart() {
+    const t = document.documentElement.getAttribute("data-theme") || "dark";
+    const tick = t === "light" ? "#475569" : "#cbd5e1";
+    const grid = t === "light" ? "rgba(15,23,42,0.10)" : (t === "crimson-neon" ? "rgba(255,42,85,0.18)" : "rgba(255,255,255,0.07)");
+    const strongBar = t === "crimson-neon" ? "rgba(255,42,85,0.78)" : (t === "light" ? "rgba(67,56,202,0.78)" : "rgba(129,140,248,0.78)");
+    if (masteryInst) masteryInst.destroy();
+    masteryInst = new Chart(document.getElementById("masteryChart"), {
+      type: "bar",
+      data: {
+        labels: catLabels,
+        datasets: [{
+          label: "Mastery",
+          data: catValues,
+          backgroundColor: catValues.map(v => v < 65 ? "rgba(251, 191, 36, 0.82)" : strongBar),
+          borderRadius: 5,
+          barThickness: 26
+        }]
       },
-      plugins: { legend: { display: false } }
-    }
-  });
+      options: {
+        scales: {
+          y: { min: 0, max: 100, ticks: { color: tick }, grid: { color: grid } },
+          x: { ticks: { color: tick, font: { size: 10 } }, grid: { display: false } }
+        },
+        plugins: { legend: { display: false } }
+      }
+    });
+  }
+  renderMasteryChart();
+  window.addEventListener("fel-theme-change", renderMasteryChart);
 </script>
 {% endblock %}
