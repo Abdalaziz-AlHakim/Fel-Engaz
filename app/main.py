@@ -2,24 +2,41 @@
 
 from __future__ import annotations
 
+import difflib
+import html
+import json
 import re
+import secrets
 import time
 import urllib.parse
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.auth import (
+    SESSION_COOKIE_NAME,
+    SESSION_TTL_SECONDS,
+    cognito_enabled,
+    create_session_token,
+    login_with_cognito,
+    register_with_cognito,
+    validate_registration_inputs,
+    verify_session_token,
+)
 from app.aws_clients import (
     ASSETS_BUCKET,
     CLOUDFRONT_URL,
     create_duel,
+    find_duel_by_invite_code,
     get_duel,
     get_or_create_user,
+    get_platform_stats,
+    list_recent_duels,
     now_iso,
     sanitize_user_id,
     save_duel,
@@ -27,11 +44,13 @@ from app.aws_clients import (
     seed_users_if_empty,
     update_user_progress,
     upload_draft_to_s3,
+    upsert_authenticated_user,
 )
 from app.scenarios import (
     CATEGORIES,
     CATEGORY_LABELS,
     DRILL_PROMPTS,
+    PLAYBOOK_HINTS,
     ROLES,
     SCENARIOS,
     SEED_USERS,
@@ -42,6 +61,67 @@ templates = Jinja2Templates(directory=str(APP_DIR / "templates"))
 
 app = FastAPI(title="Fel-Engaz Contract Negotiation Simulator")
 
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next: Any) -> Any:
+    """Attach hardened browser security headers to every HTTP response."""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault(
+        "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+    )
+    return response
+
+
+def _load_model_card() -> Dict[str, Any]:
+    for candidate in (APP_DIR / "eval_report.json", APP_DIR.parent / "ml" / "eval_report.json"):
+        if candidate.exists():
+            try:
+                return json.loads(candidate.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+    return {
+        "model_version": "RF-v3",
+        "dataset_size": 40000,
+        "train_rows": 32000,
+        "test_rows": 8000,
+        "train_accuracy": 0.9967,
+        "test_accuracy": 0.9437,
+        "macro_f1": 0.9442,
+        "adversarial_passed": 9,
+        "adversarial_total": 10,
+        "per_category_f1": {},
+    }
+
+
+MODEL_CARD = _load_model_card()
+
+
+def _render_redline_diff(old_text: str, new_text: str) -> str:
+    """Compute an HTML-escaped word-level inline redline diff using difflib."""
+    old_words = (old_text or "").split()
+    new_words = (new_text or "").split()
+    if not old_words:
+        return html.escape(new_text or "")
+    matcher = difflib.SequenceMatcher(a=old_words, b=new_words, autojunk=False)
+    parts: List[str] = []
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            parts.append(html.escape(" ".join(old_words[i1:i2])))
+        elif tag == "delete":
+            removed = html.escape(" ".join(old_words[i1:i2]))
+            parts.append(f'<del class="diff-del">{removed}</del>')
+        elif tag == "insert":
+            added = html.escape(" ".join(new_words[j1:j2]))
+            parts.append(f'<ins class="diff-ins">{added}</ins>')
+        elif tag == "replace":
+            removed = html.escape(" ".join(old_words[i1:i2]))
+            added = html.escape(" ".join(new_words[j1:j2]))
+            parts.append(f'<del class="diff-del">{removed}</del> <ins class="diff-ins">{added}</ins>')
+    return " ".join(p for p in parts if p)
+
 MAX_TURNS = 5
 MAX_CLAUSE_CHARS = 3000
 MAX_PROPOSAL_CHARS = 1000
@@ -49,14 +129,118 @@ MAX_DRAFT_CHARS = 25000
 ALLOWED_UPLOAD_EXTS = (".txt", ".md")
 
 
-def _active_user_id(request: Request) -> str:
-    q_user = request.query_params.get("user")
-    if q_user and q_user.strip():
-        return sanitize_user_id(q_user)
-    c_user = request.cookies.get("fel_engaz_user")
-    if c_user and c_user.strip():
-        return sanitize_user_id(c_user)
-    return "youssef_swe"
+def _get_session(request: Request) -> Optional[Dict[str, Any]]:
+    return verify_session_token(request.cookies.get(SESSION_COOKIE_NAME))
+
+
+def _generate_invite_code() -> str:
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    return "".join(secrets.choice(alphabet) for _ in range(6))
+
+
+def _is_duel_participant(duel: Dict[str, Any], user_id: str) -> bool:
+    if not user_id:
+        return False
+    if duel.get("owner_id") == user_id:
+        return True
+    return any(p.get("user_id") == user_id for p in duel.get("participants", []))
+
+
+def _require_duel_access(request: Request, duel: Dict[str, Any], json_mode: bool = False) -> Tuple[Optional[str], Optional[Any]]:
+    """Enforce authentication + strict room isolation (owner or joined Duo participant)."""
+    sess = _get_session(request)
+    if sess is None:
+        if json_mode:
+            return None, JSONResponse({"error": "Authentication required"}, status_code=401)
+        return None, _require_auth_redirect(request)
+    uid = sanitize_user_id(sess["user_id"])
+    if not _is_duel_participant(duel, uid):
+        if json_mode:
+            return None, JSONResponse(
+                {"error": "Access denied: you are not a participant in this room."},
+                status_code=403,
+            )
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Access Denied: This negotiation room is private to its owner/participants. "
+                "Ask the host for the 6-character Duo invite code to join from the Lobby."
+            ),
+        )
+    return uid, None
+
+
+def _set_auth_cookies(
+    response: Any,
+    user_id: str,
+    display_name: str,
+    email: str = "",
+    auth_mode: str = "demo",
+) -> None:
+    clean_id = sanitize_user_id(user_id)
+    token = create_session_token(
+        user_id=clean_id,
+        display_name=display_name or clean_id,
+        email=email,
+        auth_mode=auth_mode,
+    )
+    response.set_cookie(
+        SESSION_COOKIE_NAME,
+        token,
+        max_age=SESSION_TTL_SECONDS,
+        httponly=True,
+        samesite="lax",
+        path="/",
+    )
+
+
+def _clear_auth_cookies(response: Any) -> None:
+    response.delete_cookie(SESSION_COOKIE_NAME, path="/")
+    response.delete_cookie("fel_engaz_user", path="/")
+
+
+def _require_auth_redirect(request: Request) -> Optional[RedirectResponse]:
+    """Redirect unauthenticated actions to /login?next=... using 303 PRG."""
+    if _get_session(request) is not None:
+        return None
+    next_target = _sanitize_next_url(request.url.path)
+    notice = urllib.parse.quote_plus(
+        "Please sign in (or use One-Click Demo Login) to continue."
+    )
+    return RedirectResponse(
+        url=f"/login?next={urllib.parse.quote_plus(next_target)}&notice={notice}",
+        status_code=303,
+    )
+
+
+def _active_user_id(request: Request) -> Optional[str]:
+    """Strictly derive active user from the HMAC-signed session cookie only."""
+    sess = _get_session(request)
+    if sess and sess.get("user_id"):
+        return sanitize_user_id(sess["user_id"])
+    return None
+
+
+def _guest_user_stub() -> Dict[str, Any]:
+    return {
+        "user_id": "guest",
+        "display_name": "Guest Negotiator",
+        "email": "",
+        "role_title": "Sign in to save progress",
+        "streak_days": 0,
+        "total_points": 0,
+        "duels_completed": 0,
+        "weakest_category": "data_ip",
+        "category_scores": {cat: 65 for cat in CATEGORIES},
+        "last_drill": None,
+    }
+
+
+def _resolve_display_user(request: Request) -> Dict[str, Any]:
+    uid = _active_user_id(request)
+    if uid:
+        return get_or_create_user(uid)
+    return _guest_user_stub()
 
 
 def _sanitize_next_url(raw_url: str) -> str:
@@ -68,29 +252,39 @@ def _sanitize_next_url(raw_url: str) -> str:
     if not url.startswith("/") or url.startswith("//"):
         return "/"
     path_only = url.split("?", 1)[0]
-    if path_only.endswith("/submit"):
-        return path_only[: -len("/submit")] or "/"
+    if (
+        path_only.endswith("/submit")
+        or path_only.endswith("/undo")
+        or path_only.endswith("/claim-seat")
+        or path_only.endswith("/huddle")
+        or path_only.endswith("/state")
+    ):
+        return path_only.rsplit("/", 1)[0] or "/"
+    if path_only == "/duel/join":
+        return "/"
     if path_only == "/progress/drill":
         return "/progress"
     if path_only == "/leaderboard/upload":
         return "/leaderboard"
-    if path_only in ("/switch-user", "/set-user"):
+    if path_only in ("/switch-user", "/set-user", "/login", "/login/demo", "/register", "/logout"):
         return "/"
     return path_only
 
 
 def _base_context(request: Request, active_nav: str, user: Dict[str, Any]) -> Dict[str, Any]:
-    available_users = [u["user_id"] for u in SEED_USERS]
-    if user["user_id"] not in available_users:
-        available_users.insert(0, user["user_id"])
+    sess = _get_session(request)
     return {
         "request": request,
         "active_nav": active_nav,
         "cloudfront_url": CLOUDFRONT_URL,
         "current_user": user,
-        "available_users": available_users,
         "category_labels": CATEGORY_LABELS,
+        "playbook_hints": PLAYBOOK_HINTS,
+        "model_card": MODEL_CARD,
         "safe_next_url": _sanitize_next_url(request.url.path),
+        "auth_session": sess,
+        "is_authenticated": sess is not None,
+        "cognito_active": cognito_enabled(),
     }
 
 
@@ -98,36 +292,26 @@ def _render(
     request: Request,
     template_name: str,
     context: Dict[str, Any],
-    set_user_cookie: Optional[str] = None,
     status_code: int = 200,
 ) -> HTMLResponse:
-    response = templates.TemplateResponse(
+    return templates.TemplateResponse(
         request, template_name, context, status_code=status_code
     )
-    if set_user_cookie:
-        response.set_cookie(
-            "fel_engaz_user",
-            sanitize_user_id(set_user_cookie),
-            max_age=86400 * 30,
-            httponly=True,
-            samesite="lax",
-            path="/",
-        )
-    return response
 
 
 # ---------------------------------------------------------------------------
-# Styled HTML Error Handlers (404 / 405 / 500)
+# Styled HTML Error Handlers (403 / 404 / 405 / 500)
 # ---------------------------------------------------------------------------
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(request: Request, exc: StarletteHTTPException) -> HTMLResponse:
     try:
-        user = get_or_create_user(_active_user_id(request))
+        user = _resolve_display_user(request)
     except Exception:
-        user = SEED_USERS[0]
+        user = _guest_user_stub()
     ctx = _base_context(request, "", user)
     ctx["status_code"] = exc.status_code
     ctx["error_title"] = {
+        403: "Access Denied",
         404: "Page Not Found",
         405: "Action Not Allowed Directly",
     }.get(exc.status_code, "Request Error")
@@ -137,7 +321,7 @@ async def http_exception_handler(request: Request, exc: StarletteHTTPException) 
 
 @app.exception_handler(Exception)
 async def generic_exception_handler(request: Request, exc: Exception) -> HTMLResponse:
-    user = SEED_USERS[0]
+    user = _guest_user_stub()
     ctx = _base_context(request, "", user)
     ctx["status_code"] = 500
     ctx["error_title"] = "Temporary Server Error"
@@ -157,60 +341,202 @@ async def health() -> JSONResponse:
 
 
 # ---------------------------------------------------------------------------
-# User Switcher (supports BOTH POST and GET cleanly, PRG 303 redirect)
+# Authentication Routes (Amazon Cognito + One-Click Demo Negotiator Login)
 # ---------------------------------------------------------------------------
-@app.post("/switch-user")
-@app.post("/set-user")
-async def switch_user_post(
+@app.get("/login", response_class=HTMLResponse)
+async def login_page(request: Request) -> HTMLResponse:
+    user = _resolve_display_user(request)
+    ctx = _base_context(request, "login", user)
+    ctx["next_url"] = _sanitize_next_url(request.query_params.get("next", "/"))
+    ctx["error_msg"] = request.query_params.get("error")
+    ctx["notice_msg"] = request.query_params.get("notice")
+    ctx["seed_users"] = SEED_USERS
+    return _render(request, "login.html", ctx)
+
+
+@app.post("/login")
+async def login_submit(
     request: Request,
+    username: str = Form(""),
+    password: str = Form(""),
+    next_url: str = Form("/"),
+) -> Any:
+    target = _sanitize_next_url(next_url)
+    ok, profile, err = login_with_cognito(username, password)
+    if not ok:
+        user = _resolve_display_user(request)
+        ctx = _base_context(request, "login", user)
+        ctx["next_url"] = target
+        ctx["error_msg"] = err
+        ctx["notice_msg"] = None
+        ctx["seed_users"] = SEED_USERS
+        return _render(request, "login.html", ctx, status_code=400)
+
+    synced = upsert_authenticated_user(
+        user_id=profile["user_id"],
+        display_name=profile.get("display_name", profile["user_id"]),
+        email=profile.get("email", ""),
+    )
+    resp = RedirectResponse(url=target, status_code=303)
+    _set_auth_cookies(
+        resp,
+        user_id=synced["user_id"],
+        display_name=synced["display_name"],
+        email=synced.get("email", ""),
+        auth_mode=profile.get("auth_mode", "cognito"),
+    )
+    return resp
+
+
+@app.get("/login/demo")
+async def login_demo_get_fallback() -> RedirectResponse:
+    return RedirectResponse(url="/login", status_code=303)
+
+
+@app.post("/login/demo")
+async def login_demo_submit(
     user_id: str = Form("youssef_swe"),
     next_url: str = Form("/"),
 ) -> RedirectResponse:
-    clean_user = sanitize_user_id(user_id)
-    target = _sanitize_next_url(next_url or request.headers.get("referer", "/"))
+    clean_id = sanitize_user_id(user_id)
+    target = _sanitize_next_url(next_url)
+    user = get_or_create_user(clean_id)
     resp = RedirectResponse(url=target, status_code=303)
-    resp.set_cookie(
-        "fel_engaz_user",
-        clean_user,
-        max_age=86400 * 30,
-        httponly=True,
-        samesite="lax",
-        path="/",
+    _set_auth_cookies(
+        resp,
+        user_id=user["user_id"],
+        display_name=user["display_name"],
+        email=user.get("email", ""),
+        auth_mode="demo",
     )
     return resp
 
 
-@app.get("/switch-user")
-@app.get("/set-user")
-async def switch_user_get(
+@app.get("/register", response_class=HTMLResponse)
+async def register_page(request: Request) -> HTMLResponse:
+    user = _resolve_display_user(request)
+    ctx = _base_context(request, "register", user)
+    ctx["next_url"] = _sanitize_next_url(request.query_params.get("next", "/"))
+    ctx["error_msg"] = request.query_params.get("error")
+    ctx["prev_username"] = ""
+    ctx["prev_display_name"] = ""
+    ctx["prev_email"] = ""
+    return _render(request, "register.html", ctx)
+
+
+@app.post("/register")
+async def register_submit(
     request: Request,
-    user_id: str = "youssef_swe",
-    next_url: str = "/",
-) -> RedirectResponse:
-    clean_user = sanitize_user_id(user_id)
+    username: str = Form(""),
+    display_name: str = Form(""),
+    email: str = Form(""),
+    password: str = Form(""),
+    next_url: str = Form("/"),
+) -> Any:
     target = _sanitize_next_url(next_url)
-    resp = RedirectResponse(url=target, status_code=303)
-    resp.set_cookie(
-        "fel_engaz_user",
-        clean_user,
-        max_age=86400 * 30,
-        httponly=True,
-        samesite="lax",
-        path="/",
+    clean_u = username.strip()
+    clean_d = (display_name or clean_u).strip()[:60]
+    clean_e = email.strip()
+
+    val_err = validate_registration_inputs(clean_u, clean_e, password)
+    if val_err:
+        user = _resolve_display_user(request)
+        ctx = _base_context(request, "register", user)
+        ctx["next_url"] = target
+        ctx["error_msg"] = val_err
+        ctx["prev_username"] = clean_u
+        ctx["prev_display_name"] = clean_d
+        ctx["prev_email"] = clean_e
+        return _render(request, "register.html", ctx, status_code=400)
+
+    ok, mode_or_err = register_with_cognito(clean_u, clean_e, password, clean_d)
+    if not ok:
+        user = _resolve_display_user(request)
+        ctx = _base_context(request, "register", user)
+        ctx["next_url"] = target
+        ctx["error_msg"] = mode_or_err
+        ctx["prev_username"] = clean_u
+        ctx["prev_display_name"] = clean_d
+        ctx["prev_email"] = clean_e
+        return _render(request, "register.html", ctx, status_code=400)
+
+    synced = upsert_authenticated_user(
+        user_id=clean_u, display_name=clean_d, email=clean_e
     )
+    resp = RedirectResponse(url=target, status_code=303)
+    _set_auth_cookies(
+        resp,
+        user_id=synced["user_id"],
+        display_name=synced["display_name"],
+        email=clean_e,
+        auth_mode=mode_or_err,
+    )
+    return resp
+
+
+@app.post("/logout")
+@app.get("/logout")
+async def logout_route() -> RedirectResponse:
+    notice = urllib.parse.quote_plus("You have been signed out.")
+    resp = RedirectResponse(url=f"/login?notice={notice}", status_code=303)
+    _clear_auth_cookies(resp)
     return resp
 
 
 # ---------------------------------------------------------------------------
-# Page 1 — Deal Lobby (GET /)
+# Page 1 — Deal Lobby (GET /) & Join Duo Room (POST /duel/join -> 303 PRG)
 # ---------------------------------------------------------------------------
 @app.get("/", response_class=HTMLResponse)
 async def deal_lobby(request: Request) -> HTMLResponse:
-    user_id = _active_user_id(request)
-    user = get_or_create_user(user_id)
+    uid = _active_user_id(request)
+    user = get_or_create_user(uid) if uid else _guest_user_stub()
     ctx = _base_context(request, "lobby", user)
     ctx["scenarios"] = list(SCENARIOS.values())
-    return _render(request, "lobby.html", ctx, set_user_cookie=user_id)
+    ctx["platform_stats"] = get_platform_stats()
+    ctx["recent_duels"] = list_recent_duels(limit=8, user_id=uid) if uid else []
+    ctx["max_turns"] = MAX_TURNS
+    ctx["join_error"] = request.query_params.get("join_error")
+    return _render(request, "lobby.html", ctx)
+
+
+@app.get("/duel/join")
+async def join_duo_get_fallback() -> RedirectResponse:
+    return RedirectResponse(url="/", status_code=303)
+
+
+@app.post("/duel/join")
+async def join_duo_room(
+    request: Request,
+    invite_code: str = Form(""),
+) -> RedirectResponse:
+    auth_redir = _require_auth_redirect(request)
+    if auth_redir:
+        return auth_redir
+    uid = _active_user_id(request) or "youssef_swe"
+    clean_code = invite_code.strip().upper()
+    duel = find_duel_by_invite_code(clean_code)
+    if not duel:
+        msg = urllib.parse.quote_plus(f"No active Duo room found for invite code '{clean_code}'.")
+        return RedirectResponse(url=f"/?join_error={msg}", status_code=303)
+
+    participants = list(duel.get("participants", []))
+    if any(p.get("user_id") == uid for p in participants):
+        return RedirectResponse(url=f"/duel/{duel['duel_id']}", status_code=303)
+
+    if len(participants) >= 2:
+        msg = urllib.parse.quote_plus("That Duo room is already full (2/2 negotiators).")
+        return RedirectResponse(url=f"/?join_error={msg}", status_code=303)
+
+    taken_roles = {p.get("role") for p in participants}
+    teammate_role = next((r for r in ROLES if r not in taken_roles), ROLES[-1])
+    participants.append({"user_id": uid, "role": teammate_role})
+    duel["participants"] = participants
+    save_duel(duel)
+
+    notice = urllib.parse.quote_plus(
+        f"Joined Duo room ({clean_code}) as {teammate_role}. Use Team Huddle to coordinate before submitting!"
+    )
+    return RedirectResponse(url=f"/duel/{duel['duel_id']}?notice={notice}", status_code=303)
 
 
 # ---------------------------------------------------------------------------
@@ -221,7 +547,7 @@ async def setup_page(request: Request, scenario_id: str) -> HTMLResponse:
     scenario = SCENARIOS.get(scenario_id)
     if not scenario:
         raise HTTPException(status_code=404, detail=f"Scenario '{scenario_id}' not found.")
-    user = get_or_create_user(_active_user_id(request))
+    user = _resolve_display_user(request)
     ctx = _base_context(request, "setup", user)
     ctx["scenario"] = scenario
     ctx["roles"] = ROLES
@@ -240,22 +566,31 @@ async def create_duel_session(
     max_notice_days: int = Form(30),
     min_uptime_sla_pct: float = Form(99.9),
 ) -> RedirectResponse:
+    auth_redir = _require_auth_redirect(request)
+    if auth_redir:
+        return auth_redir
     scenario = SCENARIOS.get(scenario_id)
     if not scenario:
         raise HTTPException(status_code=404, detail=f"Scenario '{scenario_id}' not found.")
 
-    user_id = _active_user_id(request)
+    user_id = _active_user_id(request) or "youssef_swe"
     duel_id = f"duel-{uuid.uuid4().hex[:10]}"
-    safe_mode = mode if mode in ("solo", "squad") else "solo"
+    safe_mode = "duo" if mode in ("duo", "squad") else "solo"
     safe_role = assigned_role if assigned_role in ROLES else ROLES[0]
+    invite_code = _generate_invite_code() if safe_mode == "duo" else ""
 
     duel_item = {
         "duel_id": duel_id,
+        "owner_id": user_id,
         "user_id": user_id,
         "scenario_id": scenario_id,
         "scenario_title": scenario["title"],
         "counterparty": scenario["counterparty"],
         "mode": safe_mode,
+        "invite_code": invite_code,
+        "participants": [{"user_id": user_id, "role": safe_role}],
+        "team_messages": [],
+        "turn_holder": user_id,
         "assigned_role": safe_role,
         "squad_notes": squad_notes.strip()[:500],
         "fallback_rules": {
@@ -334,22 +669,150 @@ def _evaluate_guardrails(
     return checks
 
 
-@app.get("/duel/{duel_id}", response_class=HTMLResponse)
-async def duel_room(request: Request, duel_id: str) -> HTMLResponse:
+@app.get("/duel/{duel_id}")
+async def duel_room(request: Request, duel_id: str) -> Any:
     duel = get_duel(duel_id)
     if not duel:
         raise HTTPException(status_code=404, detail=f"Duel '{duel_id}' was not found.")
-    user = get_or_create_user(_active_user_id(request))
-    latest_turn = duel["turns"][-1] if duel.get("turns") else None
-    current_turn = int(duel.get("current_turn", len(duel.get("turns", []))))
+    uid, err_resp = _require_duel_access(request, duel)
+    if err_resp:
+        return err_resp
+    user = get_or_create_user(uid or "youssef_swe")
+    turns = duel.get("turns", [])
+    latest_turn = turns[-1] if turns else None
+    current_turn = int(duel.get("current_turn", len(turns)))
+
+    latest_diff_html = ""
+    if latest_turn and not latest_turn.get("abstention_triggered"):
+        if len(turns) >= 2:
+            prev_text = str(turns[-2].get("clause_text", ""))
+        else:
+            clause_map = {c.get("id"): c.get("clause_text", "") for c in duel.get("clauses", [])}
+            prev_text = str(
+                clause_map.get(latest_turn.get("clause_id"))
+                or (duel["clauses"][0]["clause_text"] if duel.get("clauses") else "")
+            )
+        latest_diff_html = _render_redline_diff(prev_text, str(latest_turn.get("clause_text", "")))
+
     ctx = _base_context(request, "duel", user)
     ctx["duel"] = duel
     ctx["latest_turn"] = latest_turn
+    ctx["latest_diff_html"] = latest_diff_html
     ctx["max_turns"] = MAX_TURNS
     ctx["is_round_complete"] = current_turn >= MAX_TURNS
+    ctx["is_seat_owner"] = duel.get("owner_id") == user["user_id"]
+    ctx["is_turn_holder"] = duel.get("turn_holder") == user["user_id"]
     ctx["guardrail_checks"] = _evaluate_guardrails(duel.get("fallback_rules", {}), latest_turn)
     ctx["error_msg"] = request.query_params.get("error")
+    ctx["notice_msg"] = request.query_params.get("notice")
     return _render(request, "duel.html", ctx)
+
+
+@app.get("/duel/{duel_id}/state")
+async def duel_state_json(request: Request, duel_id: str) -> JSONResponse:
+    """Lightweight 4s polling endpoint for Duo participants (zero extra AWS services)."""
+    duel = get_duel(duel_id)
+    if not duel:
+        return JSONResponse({"error": "Duel not found"}, status_code=404)
+    uid, err_resp = _require_duel_access(request, duel, json_mode=True)
+    if err_resp:
+        return err_resp
+    turns = duel.get("turns", [])
+    return JSONResponse(
+        {
+            "duel_id": duel["duel_id"],
+            "mode": duel.get("mode", "solo"),
+            "current_turn": int(duel.get("current_turn", len(turns))),
+            "max_turns": MAX_TURNS,
+            "turn_count": len(turns),
+            "turn_holder": duel.get("turn_holder", duel.get("owner_id")),
+            "participants": duel.get("participants", []),
+            "team_messages": duel.get("team_messages", [])[-30:],
+            "status": duel.get("status", "active"),
+            "viewer_id": uid,
+        }
+    )
+
+
+@app.post("/duel/{duel_id}/huddle")
+async def post_team_huddle(request: Request, duel_id: str) -> JSONResponse:
+    """Private team discussion channel — never sent to Groq or SageMaker."""
+    duel = get_duel(duel_id)
+    if not duel:
+        return JSONResponse({"error": "Duel not found"}, status_code=404)
+    uid, err_resp = _require_duel_access(request, duel, json_mode=True)
+    if err_resp:
+        return err_resp
+
+    text = ""
+    ctype = (request.headers.get("content-type") or "").lower()
+    if "application/json" in ctype:
+        try:
+            body = await request.json()
+            text = str(body.get("text") or "").strip()
+        except Exception:
+            text = ""
+    else:
+        form = await request.form()
+        text = str(form.get("text") or "").strip()
+
+    if not text:
+        return JSONResponse({"error": "Message cannot be empty."}, status_code=400)
+
+    msgs = list(duel.get("team_messages", []))
+    msgs.append({"user_id": uid, "text": text[:500], "ts": now_iso()})
+    duel["team_messages"] = msgs[-50:]
+    save_duel(duel)
+    return JSONResponse({"ok": True, "team_messages": duel["team_messages"][-30:]})
+
+
+@app.get("/duel/{duel_id}/undo")
+@app.get("/duel/{duel_id}/claim-seat")
+async def duel_action_get_fallback(duel_id: str) -> RedirectResponse:
+    return RedirectResponse(url=f"/duel/{duel_id}", status_code=303)
+
+
+@app.post("/duel/{duel_id}/undo")
+async def undo_last_turn(request: Request, duel_id: str) -> Any:
+    """Safely undo the last turn in an active duel so a wrong turn/score can be re-scored."""
+    duel = get_duel(duel_id)
+    if not duel:
+        raise HTTPException(status_code=404, detail=f"Duel '{duel_id}' was not found.")
+    uid, err_resp = _require_duel_access(request, duel)
+    if err_resp:
+        return err_resp
+    if duel.get("scored_user_update"):
+        msg = urllib.parse.quote_plus("Deal is already closed and scored — Undo is locked.")
+        return RedirectResponse(url=f"/duel/{duel_id}?notice={msg}", status_code=303)
+    turns = list(duel.get("turns", []))
+    if not turns:
+        msg = urllib.parse.quote_plus("No turns to undo yet.")
+        return RedirectResponse(url=f"/duel/{duel_id}?notice={msg}", status_code=303)
+    removed = turns.pop()
+    duel["turns"] = turns
+    duel["current_turn"] = len(turns)
+    duel["status"] = "active"
+    duel["turn_holder"] = uid
+    save_duel(duel)
+    msg = urllib.parse.quote_plus(
+        f"Undid Turn {removed.get('turn_number', len(turns) + 1)}. Edit your redline and re-submit."
+    )
+    return RedirectResponse(url=f"/duel/{duel_id}?notice={msg}", status_code=303)
+
+
+@app.post("/duel/{duel_id}/claim-seat")
+async def claim_duel_seat(request: Request, duel_id: str) -> Any:
+    """Allow a joined Duo participant to take the active turn pen without hijacking room ownership."""
+    duel = get_duel(duel_id)
+    if not duel:
+        raise HTTPException(status_code=404, detail=f"Duel '{duel_id}' was not found.")
+    uid, err_resp = _require_duel_access(request, duel)
+    if err_resp:
+        return err_resp
+    duel["turn_holder"] = uid
+    save_duel(duel)
+    msg = urllib.parse.quote_plus(f"{uid} now holds the active turn pen.")
+    return RedirectResponse(url=f"/duel/{duel_id}?notice={msg}", status_code=303)
 
 
 @app.get("/duel/{duel_id}/submit")
@@ -365,10 +828,13 @@ async def submit_duel_turn(
     clause_category: str = Form("liability"),
     clause_text: str = Form(""),
     user_proposal: str = Form(""),
-) -> RedirectResponse:
+) -> Any:
     duel = get_duel(duel_id)
     if not duel:
         raise HTTPException(status_code=404, detail=f"Duel '{duel_id}' was not found.")
+    uid, err_resp = _require_duel_access(request, duel)
+    if err_resp:
+        return err_resp
 
     current_turn = int(duel.get("current_turn", len(duel.get("turns", []))))
     if current_turn >= MAX_TURNS:
@@ -387,11 +853,30 @@ async def submit_duel_turn(
     safe_category = clause_category if clause_category in CATEGORIES else "liability"
 
     next_turn = current_turn + 1
+    existing_turns = list(duel.get("turns", []))
+    prior_turn = existing_turns[-1] if existing_turns else None
+    prior_context: Dict[str, Any] = {}
+    if prior_turn and not prior_turn.get("abstention_triggered"):
+        prior_context = {
+            "previous_risk_score": int(prior_turn.get("ml_result", {}).get("risk_score", 50)),
+            "previous_clause_text": str(prior_turn.get("clause_text", ""))[:600],
+            "previous_flags": list(prior_turn.get("ml_result", {}).get("triggered_flags", [])),
+            "turn_history_summary": [
+                {
+                    "turn": int(t.get("turn_number", 0)),
+                    "risk_score": int(t.get("ml_result", {}).get("risk_score", 50)),
+                    "status": str(t.get("negotiation", {}).get("concession_status", "")),
+                }
+                for t in existing_turns[-2:]
+            ],
+        }
+
     api_payload = {
         "clause_text": clean_clause,
         "clause_category": safe_category,
         "user_proposal": clean_proposal or "Requesting balanced enterprise terms.",
         "turn_number": next_turn,
+        "prior_context": prior_context,
     }
 
     error_param = ""
@@ -436,6 +921,7 @@ async def submit_duel_turn(
 
     turn_record = {
         "turn_number": next_turn,
+        "submitted_by": uid,
         "clause_id": clause_id[:32],
         "clause_category": safe_category,
         "clause_text": clean_clause,
@@ -461,6 +947,11 @@ async def submit_duel_turn(
     turns.append(turn_record)
     duel["turns"] = turns
     duel["current_turn"] = next_turn
+    # Alternate turn_holder in Duo mode when 2 participants have joined
+    participants = duel.get("participants", [])
+    if duel.get("mode") == "duo" and len(participants) >= 2:
+        other = next((p["user_id"] for p in participants if p["user_id"] != uid), uid)
+        duel["turn_holder"] = other
     if next_turn >= MAX_TURNS:
         duel["status"] = "ready_for_scorecard"
     save_duel(duel)
@@ -471,11 +962,14 @@ async def submit_duel_turn(
 # ---------------------------------------------------------------------------
 # Page 4 — Post-Duel Scorecard (GET /results/{duel_id})
 # ---------------------------------------------------------------------------
-@app.get("/results/{duel_id}", response_class=HTMLResponse)
-async def duel_results(request: Request, duel_id: str) -> HTMLResponse:
+@app.get("/results/{duel_id}")
+async def duel_results(request: Request, duel_id: str) -> Any:
     duel = get_duel(duel_id)
     if not duel:
         raise HTTPException(status_code=404, detail=f"Duel '{duel_id}' was not found.")
+    uid, err_resp = _require_duel_access(request, duel)
+    if err_resp:
+        return err_resp
 
     turns = duel.get("turns", [])
     valid_turns = [t for t in turns if not t.get("abstention_triggered")]
@@ -516,7 +1010,6 @@ async def duel_results(request: Request, duel_id: str) -> HTMLResponse:
         round((risk_shield + deal_value + trade_off_efficiency + speed_score) / 4)
     )
 
-    owner_user_id = sanitize_user_id(duel.get("user_id") or _active_user_id(request))
     if not duel.get("scored_user_update"):
         category_deltas: Dict[str, int] = {}
         for t in valid_turns:
@@ -524,12 +1017,18 @@ async def duel_results(request: Request, duel_id: str) -> HTMLResponse:
             r_score = int(t.get("ml_result", {}).get("risk_score", 50))
             if cat in CATEGORIES:
                 category_deltas[cat] = int(max(10, min(100, 100 - r_score)))
-        update_user_progress(
-            user_id=owner_user_id,
-            points_delta=overall_score,
-            category_deltas=category_deltas,
-            increment_duel=True,
-        )
+        participant_ids = [
+            sanitize_user_id(p.get("user_id"))
+            for p in duel.get("participants", [])
+            if p.get("user_id")
+        ] or [sanitize_user_id(duel.get("owner_id") or uid)]
+        for pid in dict.fromkeys(participant_ids):
+            update_user_progress(
+                user_id=pid,
+                points_delta=overall_score,
+                category_deltas=category_deltas,
+                increment_duel=True,
+            )
         duel["scored_user_update"] = True
         duel["status"] = "completed"
         duel["final_scorecard"] = {
@@ -541,9 +1040,22 @@ async def duel_results(request: Request, duel_id: str) -> HTMLResponse:
         }
         save_duel(duel)
 
-    active_user = get_or_create_user(_active_user_id(request))
+    before_clause = (
+        str(duel["clauses"][0]["clause_text"])
+        if duel.get("clauses")
+        else (str(valid_turns[0].get("clause_text", "")) if valid_turns else "")
+    )
+    after_clause = str(valid_turns[-1].get("clause_text", "")) if valid_turns else before_clause
+    before_after_diff_html = (
+        _render_redline_diff(before_clause, after_clause) if valid_turns else ""
+    )
+
+    active_user = get_or_create_user(uid or "youssef_swe")
     ctx = _base_context(request, "results", active_user)
     ctx["duel"] = duel
+    ctx["before_clause"] = before_clause
+    ctx["after_clause"] = after_clause
+    ctx["before_after_diff_html"] = before_after_diff_html
     latencies = [int(t.get("latency_ms", 0)) for t in valid_turns if int(t.get("latency_ms", 0)) > 0]
     avg_latency_ms = int(round(sum(latencies) / len(latencies))) if latencies else 0
     last_model_used = (
@@ -576,7 +1088,7 @@ async def duel_results(request: Request, duel_id: str) -> HTMLResponse:
 # ---------------------------------------------------------------------------
 @app.get("/progress", response_class=HTMLResponse)
 async def progress_page(request: Request) -> HTMLResponse:
-    user = get_or_create_user(_active_user_id(request))
+    user = _resolve_display_user(request)
     weakest = user.get("weakest_category", "data_ip")
     ctx = _base_context(request, "progress", user)
     ctx["weakest_category"] = weakest
@@ -600,6 +1112,9 @@ async def submit_drill(
     clause_category: str = Form("data_ip"),
     redline_text: str = Form(""),
 ) -> RedirectResponse:
+    auth_redir = _require_auth_redirect(request)
+    if auth_redir:
+        return auth_redir
     clean_redline = redline_text.strip()
     if len(clean_redline) < 10:
         msg = urllib.parse.quote_plus("Please write at least 10 characters for your micro-drill redline.")
@@ -645,7 +1160,7 @@ async def submit_drill(
 @app.get("/leaderboard", response_class=HTMLResponse)
 async def leaderboard_page(request: Request) -> HTMLResponse:
     users = seed_users_if_empty()
-    user = get_or_create_user(_active_user_id(request))
+    user = _resolve_display_user(request)
     ctx = _base_context(request, "leaderboard", user)
     ctx["leaderboard"] = users
     ctx["scan_results"] = None
@@ -660,13 +1175,16 @@ async def leaderboard_upload_get_fallback() -> RedirectResponse:
     return RedirectResponse(url="/leaderboard", status_code=303)
 
 
-@app.post("/leaderboard/upload", response_class=HTMLResponse)
+@app.post("/leaderboard/upload")
 async def upload_and_scan_draft(
     request: Request,
     draft_text: str = Form(""),
     draft_file: Optional[UploadFile] = File(None),
-) -> HTMLResponse:
-    user_id = _active_user_id(request)
+) -> Any:
+    auth_redir = _require_auth_redirect(request)
+    if auth_redir:
+        return auth_redir
+    user_id = _active_user_id(request) or "youssef_swe"
     users = seed_users_if_empty()
     user = get_or_create_user(user_id)
 

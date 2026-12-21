@@ -25,6 +25,7 @@ from aws_cdk import (
     aws_cloudfront as cloudfront,
     aws_cloudfront_origins as origins,
     aws_cloudwatch as cloudwatch,
+    aws_cognito as cognito,
     aws_dynamodb as dynamodb,
     aws_ec2 as ec2,
     aws_ecr as ecr,
@@ -196,6 +197,37 @@ class FelEngazStack(Stack):
         )
 
         # ------------------------------------------------------------------
+        # 5b. Amazon Cognito User Pool & Client (eu-north-1)
+        # ------------------------------------------------------------------
+        user_pool = cognito.UserPool(
+            self,
+            "FelEngazUserPool",
+            user_pool_name="fel-engaz-users",
+            self_sign_up_enabled=True,
+            sign_in_aliases=cognito.SignInAliases(username=True, email=True),
+            auto_verify=cognito.AutoVerifiedAttrs(email=True),
+            password_policy=cognito.PasswordPolicy(
+                min_length=8,
+                require_lowercase=True,
+                require_uppercase=True,
+                require_digits=True,
+                require_symbols=False,
+            ),
+            account_recovery=cognito.AccountRecovery.EMAIL_ONLY,
+            removal_policy=RemovalPolicy.DESTROY,
+        )
+
+        user_pool_client = user_pool.add_client(
+            "FelEngazWebClient",
+            user_pool_client_name="fel-engaz-web-client",
+            generate_secret=False,
+            auth_flows=cognito.AuthFlow(
+                user_password=True,
+                admin_user_password=True,
+            ),
+        )
+
+        # ------------------------------------------------------------------
         # 6. Lambda Scorer + API Gateway REST API (stage 'prod')
         # ------------------------------------------------------------------
         sagemaker_endpoint_arn = (
@@ -328,6 +360,15 @@ class FelEngazStack(Stack):
         duels_table.grant_read_write_data(task_role)
         users_table.grant_read_write_data(task_role)
         assets_bucket.grant_read_write(task_role)
+        task_role.add_to_policy(
+            iam.PolicyStatement(
+                actions=[
+                    "cognito-idp:AdminConfirmSignUp",
+                    "cognito-idp:AdminGetUser",
+                ],
+                resources=[user_pool.user_pool_arn],
+            )
+        )
 
         task_log_group = logs.LogGroup(
             self,
@@ -357,6 +398,11 @@ class FelEngazStack(Stack):
                 "ASSETS_BUCKET": assets_bucket.bucket_name,
                 "API_GATEWAY_URL": api.url,
                 "CLOUDFRONT_URL": f"https://{distribution.distribution_domain_name}",
+                "COGNITO_USER_POOL_ID": user_pool.user_pool_id,
+                "COGNITO_CLIENT_ID": user_pool_client.user_pool_client_id,
+                "SESSION_SECRET": os.environ.get(
+                    "SESSION_SECRET", "fel-engaz-mvp-hmac-signing-key-eu-north-1"
+                ),
             },
             logging=ecs.LogDrivers.aws_logs(
                 stream_prefix="fel-engaz",
@@ -427,13 +473,25 @@ class FelEngazStack(Stack):
 
         # ------------------------------------------------------------------
         # 8. Regional AWS WAF (eu-north-1) attached to ALB + API Gateway 'prod'
+        #    with Custom JSON 403 Response Body
         # ------------------------------------------------------------------
+        custom_403_json = wafv2.CfnWebACL.CustomResponseProperty(
+            response_code=403,
+            custom_response_body_key="fel-engaz-blocked-json",
+        )
+
         regional_waf = wafv2.CfnWebACL(
             self,
             "RegionalWebAcl",
             name="fel-engaz-regional-waf",
             scope="REGIONAL",
             default_action=wafv2.CfnWebACL.DefaultActionProperty(allow={}),
+            custom_response_bodies={
+                "fel-engaz-blocked-json": wafv2.CfnWebACL.CustomResponseBodyProperty(
+                    content='{"error":"Blocked by Fel-Engaz AWS WAF","status":403,"protection":"SQLi / OWASP / Rate-Limit"}',
+                    content_type="APPLICATION_JSON",
+                )
+            },
             visibility_config=wafv2.CfnWebACL.VisibilityConfigProperty(
                 cloud_watch_metrics_enabled=True,
                 metric_name="FelEngazRegionalWaf",
@@ -443,7 +501,7 @@ class FelEngazStack(Stack):
                 wafv2.CfnWebACL.RuleProperty(
                     name="AWSManagedRulesCommonRuleSet",
                     priority=1,
-                    override_action=wafv2.CfnWebACL.OverrideActionProperty(none={}),
+                    override_action=wafv2.CfnWebACL.OverrideActionProperty(count={}),
                     statement=wafv2.CfnWebACL.StatementProperty(
                         managed_rule_group_statement=wafv2.CfnWebACL.ManagedRuleGroupStatementProperty(
                             vendor_name="AWS",
@@ -459,7 +517,7 @@ class FelEngazStack(Stack):
                 wafv2.CfnWebACL.RuleProperty(
                     name="AWSManagedRulesSQLiRuleSet",
                     priority=2,
-                    override_action=wafv2.CfnWebACL.OverrideActionProperty(none={}),
+                    override_action=wafv2.CfnWebACL.OverrideActionProperty(count={}),
                     statement=wafv2.CfnWebACL.StatementProperty(
                         managed_rule_group_statement=wafv2.CfnWebACL.ManagedRuleGroupStatementProperty(
                             vendor_name="AWS",
@@ -473,9 +531,45 @@ class FelEngazStack(Stack):
                     ),
                 ),
                 wafv2.CfnWebACL.RuleProperty(
-                    name="RateLimit100Per5Min",
+                    name="BlockManagedMatchesWithJson",
                     priority=3,
-                    action=wafv2.CfnWebACL.RuleActionProperty(block={}),
+                    action=wafv2.CfnWebACL.RuleActionProperty(
+                        block=wafv2.CfnWebACL.BlockActionProperty(
+                            custom_response=custom_403_json
+                        )
+                    ),
+                    statement=wafv2.CfnWebACL.StatementProperty(
+                        or_statement=wafv2.CfnWebACL.OrStatementProperty(
+                            statements=[
+                                wafv2.CfnWebACL.StatementProperty(
+                                    label_match_statement=wafv2.CfnWebACL.LabelMatchStatementProperty(
+                                        scope="NAMESPACE",
+                                        key="awswaf:managed:aws:sql-database:",
+                                    )
+                                ),
+                                wafv2.CfnWebACL.StatementProperty(
+                                    label_match_statement=wafv2.CfnWebACL.LabelMatchStatementProperty(
+                                        scope="NAMESPACE",
+                                        key="awswaf:managed:aws:core-rule-set:",
+                                    )
+                                ),
+                            ]
+                        )
+                    ),
+                    visibility_config=wafv2.CfnWebACL.VisibilityConfigProperty(
+                        cloud_watch_metrics_enabled=True,
+                        metric_name="BlockManagedMatchesWithJson",
+                        sampled_requests_enabled=True,
+                    ),
+                ),
+                wafv2.CfnWebACL.RuleProperty(
+                    name="RateLimit100Per5Min",
+                    priority=4,
+                    action=wafv2.CfnWebACL.RuleActionProperty(
+                        block=wafv2.CfnWebACL.BlockActionProperty(
+                            custom_response=custom_403_json
+                        )
+                    ),
                     statement=wafv2.CfnWebACL.StatementProperty(
                         rate_based_statement=wafv2.CfnWebACL.RateBasedStatementProperty(
                             limit=100,
@@ -551,4 +645,14 @@ class FelEngazStack(Stack):
             self,
             "TaskDefFamily",
             value=task_def.family,
+        )
+        CfnOutput(
+            self,
+            "CognitoUserPoolId",
+            value=user_pool.user_pool_id,
+        )
+        CfnOutput(
+            self,
+            "CognitoUserPoolClientId",
+            value=user_pool_client.user_pool_client_id,
         )

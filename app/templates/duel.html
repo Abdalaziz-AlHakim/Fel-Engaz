@@ -2,20 +2,36 @@
 {% block title %}Negotiation Room | Fel-Engaz{% endblock %}
 
 {% block content %}
+<details class="guide-callout">
+  <summary class="flex items-center justify-between font-medium text-zinc-200">
+    <span>How This Works &mdash; Live Negotiation Room (5-Turn Cap)</span>
+    <span class="font-mono text-[10px] text-indigo-400">Guide &darr;</span>
+  </summary>
+  <p class="mt-2">
+    You have up to <strong>5 turns</strong> to lower clause risk below your fallback guardrails. Edit the clause or use a Quick Fill chip, add a commercial trade-off pitch, and submit. Made a mistake? Click <strong>Undo Last Turn</strong> to correct and re-score cleanly.
+  </p>
+</details>
+
 <!-- Top War-Room Bar -->
 <div class="flex flex-wrap items-center justify-between gap-4 pb-5 mb-6 border-b border-white/[0.08]">
   <div>
-    <div class="flex items-center gap-2 text-xs text-zinc-500 font-mono">
+    <div class="flex flex-wrap items-center gap-2 text-xs text-zinc-500 font-mono">
       <span>{{ duel.duel_id }}</span>
       <span>&middot;</span>
       <span class="text-zinc-300">{{ duel.assigned_role }}</span>
       <span>&middot;</span>
-      <span>{{ duel.mode|upper }}</span>
+      <span class="px-1.5 py-0.5 rounded bg-white/[0.06] text-zinc-300">{{ duel.mode|upper }}</span>
+      <span>&middot;</span>
+      {% if is_seat_owner %}
+        <span class="text-emerald-400">Seat Owner ({{ duel.user_id }})</span>
+      {% else %}
+        <span class="text-amber-400">Shared Room (Owner: {{ duel.user_id }})</span>
+      {% endif %}
     </div>
     <h1 class="page-title mt-1">{{ duel.scenario_title }}</h1>
   </div>
 
-  <div class="flex items-center gap-3">
+  <div class="flex flex-wrap items-center gap-2.5">
     <div class="px-3 py-1.5 rounded-lg bg-[#111114] border border-white/[0.08] text-xs font-mono text-zinc-300">
       {% if is_round_complete %}
         <span class="text-emerald-400 font-semibold">Round Complete ({{ max_turns }}/{{ max_turns }})</span>
@@ -24,11 +40,56 @@
       {% endif %}
       &middot; Elapsed <span id="duel-timer" class="text-emerald-400">00:00</span>
     </div>
+    {% if duel.turns and not duel.scored_user_update %}
+    <form action="/duel/{{ duel.duel_id }}/undo" method="post" class="inline">
+      <button type="submit" class="btn-secondary text-xs">Undo Last Turn</button>
+    </form>
+    {% endif %}
     <a href="/results/{{ duel.duel_id }}" class="btn-primary">
       Close Deal &amp; Scorecard &rarr;
     </a>
   </div>
 </div>
+
+{% if duel.mode == 'duo' %}
+<!-- Duo Collaboration Header: Invite Code, Participants & Turn Holder -->
+<div class="mb-5 px-4 py-3 rounded-xl bg-indigo-500/10 border border-indigo-400/30 flex flex-wrap items-center justify-between gap-4 text-xs">
+  <div class="flex flex-wrap items-center gap-3">
+    <span class="eyebrow text-indigo-300">Duo Room</span>
+    <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#09090b] border border-indigo-400/40 font-mono text-zinc-100">
+      <span>Code: <strong id="duo-invite-code" class="tracking-widest text-indigo-300">{{ duel.invite_code }}</strong></span>
+      <button type="button" onclick="copyInviteCode()" id="copy-code-btn" class="ml-1 px-1.5 py-0.5 rounded bg-indigo-500/25 hover:bg-indigo-500/40 text-[10px] text-indigo-200">Copy</button>
+    </div>
+    <div id="duo-participants-list" class="flex flex-wrap items-center gap-1.5 font-mono text-[11px]">
+      {% for p in duel.participants %}
+        <span class="px-2 py-0.5 rounded bg-white/[0.08] text-zinc-200">{{ p.user_id }} <span class="text-zinc-400">({{ p.role }})</span></span>
+      {% endfor %}
+      {% if duel.participants|length < 2 %}
+        <span class="px-2 py-0.5 rounded border border-dashed border-white/[0.18] text-zinc-400">Waiting for teammate...</span>
+      {% endif %}
+    </div>
+  </div>
+  <div class="flex items-center gap-2.5">
+    <span id="duo-turn-badge" class="font-mono text-[11px] px-2.5 py-1 rounded-md {% if is_turn_holder %}bg-emerald-500/15 border border-emerald-500/30 text-emerald-300{% else %}bg-amber-500/15 border border-amber-500/30 text-amber-300{% endif %}">
+      {% if is_turn_holder %}Your Turn ({{ current_user.user_id }}){% else %}Active Pen: {{ duel.turn_holder }}{% endif %}
+    </span>
+    {% if not is_turn_holder %}
+    <form action="/duel/{{ duel.duel_id }}/claim-seat" method="post" class="inline">
+      <button type="submit" class="btn-secondary text-xs py-1 px-2.5">Take Turn</button>
+    </form>
+    {% endif %}
+  </div>
+</div>
+<div id="duo-sync-banner" class="hidden mb-4 px-4 py-2.5 rounded-lg bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-xs font-mono">
+  New turn recorded by teammate &mdash; syncing negotiation room...
+</div>
+{% endif %}
+
+{% if notice_msg %}
+<div class="mb-4 px-4 py-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs">
+  {{ notice_msg }}
+</div>
+{% endif %}
 
 {% if error_msg %}
 <div class="mb-5 px-4 py-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs">
@@ -42,8 +103,9 @@
     <div class="panel space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <span class="eyebrow">SageMaker Risk Readout</span>
-        <div class="flex items-center gap-1.5">
+        <div class="flex flex-wrap items-center gap-1.5">
           <span class="font-mono text-[10px] px-2 py-0.5 rounded bg-white/[0.06] border border-white/[0.08] text-zinc-400">SageMaker Serverless + Groq</span>
+          <span class="font-mono text-[10px] px-2 py-0.5 rounded bg-indigo-500/10 border border-indigo-400/25 text-indigo-300">{{ model_card.model_version }} &middot; {{ (model_card.dataset_size // 1000) }}k Clauses</span>
           {% if latest_turn %}
             {% set lm = latest_turn.model_used|default(latest_turn.negotiation.model_used|default('')) %}
             {% set lms = latest_turn.latency_ms|default(0) %}
@@ -155,6 +217,62 @@
       </div>
       {% endfor %}
     </div>
+      {% if duel.mode == 'duo' %}
+      <!-- Private Team Huddle (never sent to Groq/SageMaker) -->
+      <div class="panel space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div>
+            <span class="eyebrow text-indigo-300">Team Huddle (Private)</span>
+            <p class="text-[11px] text-zinc-500 mt-0.5">Discuss strategy privately &mdash; never sent to counterparty AI.</p>
+          </div>
+          <span class="font-mono text-[10px] text-emerald-400">Sync 4s</span>
+        </div>
+        <div id="huddle-messages" class="max-h-48 overflow-y-auto space-y-2 bg-[#09090b] border border-white/[0.08] rounded-lg p-3 text-xs">
+          {% if duel.team_messages %}
+            {% for m in duel.team_messages %}
+              <div class="p-2 rounded bg-white/[0.04] border border-white/[0.06]">
+                <span class="font-mono text-[10px] text-indigo-300 font-semibold">{{ m.user_id }}</span>
+                <p class="text-zinc-200 mt-0.5 leading-snug">{{ m.text }}</p>
+              </div>
+            {% endfor %}
+          {% else %}
+            <p class="text-zinc-500 text-[11px]">No huddle messages yet. Coordinate your redline before submitting!</p>
+          {% endif %}
+        </div>
+        <form id="huddle-form" onsubmit="sendHuddleMessage(event)" class="flex gap-2">
+          <input id="huddle-input" type="text" maxlength="500" placeholder="Private note to teammate..." class="field text-xs py-1.5 flex-1" />
+          <button type="submit" class="btn-secondary text-xs px-3 py-1.5 shrink-0">Send</button>
+        </form>
+      </div>
+      {% endif %}
+
+    <div class="panel space-y-2.5 text-xs">
+      <details>
+        <summary class="flex items-center justify-between">
+          <span class="eyebrow text-indigo-300">ML Model Card ({{ model_card.model_version }})</span>
+          <span class="font-mono text-[10px] text-zinc-400">{{ "%.2f"|format(model_card.test_accuracy * 100) }}% acc &darr;</span>
+        </summary>
+        <div class="mt-3 pt-2.5 border-t border-white/[0.07] space-y-1.5 font-mono text-[11px] text-zinc-400">
+          <div class="flex justify-between"><span>Dataset</span><span class="text-zinc-200">{{ "{:,}".format(model_card.dataset_size) }} clauses ({{ "{:,}".format(model_card.train_rows) }}/{{ "{:,}".format(model_card.test_rows) }})</span></div>
+          {% if model_card.train_accuracy %}
+          <div class="flex justify-between"><span>Train / Holdout Acc</span><span class="text-emerald-400">{{ "%.1f"|format(model_card.train_accuracy * 100) }}% / {{ "%.2f"|format(model_card.test_accuracy * 100) }}%</span></div>
+          {% else %}
+          <div class="flex justify-between"><span>Holdout Accuracy</span><span class="text-emerald-400">{{ "%.2f"|format(model_card.test_accuracy * 100) }}%</span></div>
+          {% endif %}
+          <div class="flex justify-between"><span>Macro F1</span><span class="text-emerald-400">{{ "%.4f"|format(model_card.macro_f1) }}</span></div>
+          {% if model_card.adversarial_total %}
+          <div class="flex justify-between"><span>Adversarial Suite</span><span class="text-indigo-300">{{ model_card.adversarial_passed }}/{{ model_card.adversarial_total }} passed</span></div>
+          {% endif %}
+          {% if model_card.per_category_f1 %}
+          <div class="pt-1.5 border-t border-white/[0.06] grid grid-cols-2 gap-1 text-[10px]">
+            {% for k, v in model_card.per_category_f1.items() %}
+              <div class="flex justify-between pr-1"><span>{{ k }}</span><span class="text-zinc-200">{{ "%.2f"|format(v) }}</span></div>
+            {% endfor %}
+          </div>
+          {% endif %}
+        </div>
+      </details>
+    </div>
   </aside>
 
   <!-- Main Workspace (8 cols): Redline Editor + Counterparty Response + Turn Log -->
@@ -217,6 +335,18 @@
           <input id="user-proposal" type="text" name="user_proposal" maxlength="1000" placeholder="e.g. We can commit to annual upfront billing if you agree to a 12-month mutual cap and zero AI training." class="field" />
         </div>
 
+        <!-- Collapsible Playbook Hint -->
+        <details class="rounded-lg bg-[#09090b] border border-white/[0.08] px-3.5 py-2.5 text-xs">
+          <summary class="flex items-center justify-between text-zinc-300 font-medium">
+            <span>Playbook Hint: Commercial Negotiation Principle</span>
+            <span class="font-mono text-[10px] text-indigo-400">Toggle &darr;</span>
+          </summary>
+          <div class="mt-2.5 pt-2 border-t border-white/[0.07] space-y-1.5 text-zinc-400">
+            <div><strong class="text-zinc-200">Target Principle:</strong> <span id="hint-principle">{{ playbook_hints[duel.clauses[0].clause_category].principle if duel.clauses else playbook_hints.liability.principle }}</span></div>
+            <div><strong class="text-zinc-200">Commercial Leverage:</strong> <span id="hint-leverage">{{ playbook_hints[duel.clauses[0].clause_category].leverage if duel.clauses else playbook_hints.liability.leverage }}</span></div>
+          </div>
+        </details>
+
         <button type="submit" class="btn-primary w-full py-2.5">
           Submit Turn {{ duel.current_turn + 1 }} of {{ max_turns }} &rarr;
         </button>
@@ -233,6 +363,16 @@
       </div>
 
       <p class="text-sm text-zinc-200 leading-relaxed">{{ latest_turn.negotiation.counterparty_reply }}</p>
+
+      {% if latest_diff_html %}
+      <div>
+        <div class="flex items-center justify-between mb-1.5">
+          <span class="eyebrow">Live Redline Diff (Previous &rarr; Your Turn {{ latest_turn.turn_number }})</span>
+          <span class="font-mono text-[10px] text-zinc-500"><span class="text-red-300">removed</span> / <span class="text-emerald-300">added</span></span>
+        </div>
+        <div class="diff-box">{{ latest_diff_html|safe }}</div>
+      </div>
+      {% endif %}
 
       {% if latest_turn.negotiation.proposed_redline %}
       <div class="bg-[#09090b] border border-emerald-500/25 rounded-lg p-3.5">
@@ -268,7 +408,7 @@
         {% for t in duel.turns|reverse %}
         <div class="py-3 first:pt-0 last:pb-0 space-y-1">
           <div class="flex items-center justify-between gap-2 text-xs">
-            <span class="font-mono text-zinc-300">Turn #{{ t.turn_number }} &middot; {{ category_labels.get(t.clause_category, t.clause_category) }}</span>
+            <span class="font-mono text-zinc-300">Turn #{{ t.turn_number }} &middot; {{ category_labels.get(t.clause_category, t.clause_category) }}{% if t.submitted_by %} &middot; <span class="text-indigo-300">by {{ t.submitted_by }}</span>{% endif %}</span>
             <span class="risk-badge {% if t.ml_result.risk_score >= 60 %}risk-crit{% elif t.ml_result.risk_score >= 40 %}risk-warn{% else %}risk-safe{% endif %}">
               {{ t.ml_result.risk_score }}/100 {{ t.ml_result.risk_label }}
             </span>
@@ -285,11 +425,19 @@
 </div>
 
 <script>
+  const PLAYBOOK_HINTS = {{ playbook_hints|tojson }};
+
   function loadClausePreset() {
     const sel = document.getElementById("clause-select");
     const opt = sel.options[sel.selectedIndex];
-    document.getElementById("clause-category").value = opt.dataset.category;
+    const cat = opt.dataset.category;
+    document.getElementById("clause-category").value = cat;
     document.getElementById("clause-text").value = opt.dataset.text;
+    const hint = PLAYBOOK_HINTS[cat] || PLAYBOOK_HINTS.liability;
+    const pEl = document.getElementById("hint-principle");
+    const lEl = document.getElementById("hint-leverage");
+    if (pEl && hint) pEl.textContent = hint.principle;
+    if (lEl && hint) lEl.textContent = hint.leverage;
   }
 
   const QUICK_FILLS = {
@@ -374,6 +522,92 @@
     elapsed += 1;
     renderTimer();
   }, 1000);
+  {% endif %}
+
+  {% if duel.mode == 'duo' %}
+  function copyInviteCode() {
+    const code = "{{ duel.invite_code }}";
+    const btn = document.getElementById("copy-code-btn");
+    if (navigator.clipboard && code) {
+      navigator.clipboard.writeText(code).then(() => {
+        if (btn) { btn.textContent = "Copied!"; setTimeout(() => { btn.textContent = "Copy"; }, 1800); }
+      }).catch(() => {});
+    }
+  }
+
+  function escapeHtml(str) {
+    return String(str || "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  function renderHuddleMessages(msgs) {
+    const box = document.getElementById("huddle-messages");
+    if (!box) return;
+    if (!msgs || !msgs.length) {
+      box.innerHTML = '<p class="text-zinc-500 text-[11px]">No huddle messages yet. Coordinate your redline before submitting!</p>';
+      return;
+    }
+    box.innerHTML = msgs.map(m =>
+      `<div class="p-2 rounded bg-white/[0.04] border border-white/[0.06]">` +
+      `<span class="font-mono text-[10px] text-indigo-300 font-semibold">${escapeHtml(m.user_id)}</span>` +
+      `<p class="text-zinc-200 mt-0.5 leading-snug">${escapeHtml(m.text)}</p></div>`
+    ).join("");
+    box.scrollTop = box.scrollHeight;
+  }
+
+  async function sendHuddleMessage(ev) {
+    ev.preventDefault();
+    const input = document.getElementById("huddle-input");
+    const text = (input ? input.value : "").trim();
+    if (!text) return;
+    input.value = "";
+    try {
+      const resp = await fetch("/duel/{{ duel.duel_id }}/huddle", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text })
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        renderHuddleMessages(data.team_messages || []);
+      }
+    } catch (e) {}
+  }
+
+  let knownTurnCount = {{ duel.turns|length }};
+  const currentViewerId = "{{ current_user.user_id }}";
+  setInterval(async () => {
+    try {
+      const resp = await fetch("/duel/{{ duel.duel_id }}/state", { cache: "no-store" });
+      if (!resp.ok) return;
+      const st = await resp.json();
+      renderHuddleMessages(st.team_messages || []);
+
+      const pBox = document.getElementById("duo-participants-list");
+      if (pBox && Array.isArray(st.participants)) {
+        let htmlStr = st.participants.map(p =>
+          `<span class="px-2 py-0.5 rounded bg-white/[0.08] text-zinc-200">${escapeHtml(p.user_id)} <span class="text-zinc-400">(${escapeHtml(p.role)})</span></span>`
+        ).join("");
+        if (st.participants.length < 2) {
+          htmlStr += '<span class="px-2 py-0.5 rounded border border-dashed border-white/[0.18] text-zinc-400">Waiting for teammate...</span>';
+        }
+        pBox.innerHTML = htmlStr;
+      }
+
+      const tBadge = document.getElementById("duo-turn-badge");
+      if (tBadge && st.turn_holder) {
+        tBadge.textContent = st.turn_holder === currentViewerId
+          ? `Your Turn (${currentViewerId})`
+          : `Active Pen: ${st.turn_holder}`;
+      }
+
+      if (typeof st.turn_count === "number" && st.turn_count !== knownTurnCount) {
+        knownTurnCount = st.turn_count;
+        const banner = document.getElementById("duo-sync-banner");
+        if (banner) banner.classList.remove("hidden");
+        setTimeout(() => window.location.reload(), 900);
+      }
+    } catch (e) {}
+  }, 4000);
   {% endif %}
 </script>
 {% endblock %}

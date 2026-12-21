@@ -22,6 +22,33 @@ CATEGORY_LABELS = {
     "commercial_payment": "Commercial & Payment",
 }
 
+PLAYBOOK_HINTS: Dict[str, Dict[str, str]] = {
+    "liability": {
+        "principle": "Anchor on a 12-month mutual fee cap with carve-outs for IP indemnity, confidentiality, and gross negligence.",
+        "leverage": "Offer annual upfront payment or a 24-month committed term if Vendor Legal holds firm on Turn 1-2.",
+    },
+    "auto_renewal": {
+        "principle": "Replace silent 90-120 day lock-in windows with written opt-in renewal or a 30-day notice window plus a 5% uplift cap.",
+        "leverage": "Offer a firm initial 12-month commitment in exchange for removing automatic multi-year extensions.",
+    },
+    "termination": {
+        "principle": "Require mutual 30-day cure periods for breach, pro-rata refunds of prepaid unused fees, and a 30-day free data export window.",
+        "leverage": "Accept termination-for-cause-only during Year 1 if Vendor guarantees zero lockout during billing disputes.",
+    },
+    "data_ip": {
+        "principle": "Customer must retain 100% ownership of Customer Data and outputs, with an explicit ban on training external or shared AI models.",
+        "leverage": "Permit strictly anonymized aggregate telemetry (with written opt-out) only if raw tenant content is contractually isolated.",
+    },
+    "sla_ops": {
+        "principle": "Target 99.9% monthly uptime SLA backed by automatic tiered service credits (10-15%) and a 2-hour P1 response commitment.",
+        "leverage": "Avoid demanding 99.99% on standard tiers—trade 99.9% with automatic credits instead of manual claim hurdles.",
+    },
+    "commercial_payment": {
+        "principle": "Lock Net 30 payment terms, cap annual renewal increases at 3-5% (or CPI), and protect good-faith disputed invoices from suspension.",
+        "leverage": "Commit to annual upfront invoicing to eliminate punitive 2x overage surcharges and mid-term fee hikes.",
+    },
+}
+
 ROLES = [
     "Risk & Liability Lead",
     "Commercial & Term Lead",

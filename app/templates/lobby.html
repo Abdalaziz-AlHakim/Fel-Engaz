@@ -2,6 +2,34 @@
 {% block title %}Deal Lobby | Fel-Engaz{% endblock %}
 
 {% block content %}
+<!-- Trainee Guide -->
+<details class="guide-callout">
+  <summary class="flex items-center justify-between font-medium text-zinc-200">
+    <span>How This Works &mdash; Deal Lobby</span>
+    <span class="font-mono text-[10px] text-indigo-400">Guide &darr;</span>
+  </summary>
+  <p class="mt-2">
+    Pick a SaaS/IT vendor contract scenario below to configure your role and fallback guardrails, or resume an in-progress negotiation room. Every redline you submit is scored live by Amazon SageMaker Serverless (0&ndash;100 risk) and countered by Groq AI counsel.
+  </p>
+</details>
+
+<!-- Platform Command Strip (Live DynamoDB Aggregate Telemetry) -->
+<section class="mb-5 px-4 py-2.5 rounded-xl bg-[#111114] border border-white/[0.08] flex flex-wrap items-center justify-between gap-4 text-xs">
+  <div class="flex items-center gap-2">
+    <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+    <span class="eyebrow text-zinc-300">Platform Telemetry</span>
+  </div>
+  <div class="flex flex-wrap items-center gap-5 font-mono text-zinc-300">
+    <span><strong class="text-zinc-100">{{ platform_stats.total_duels }}</strong> duels simulated</span>
+    <span class="text-zinc-600">&middot;</span>
+    <span><strong class="text-emerald-400">-{{ platform_stats.avg_risk_reduction }} pts</strong> avg risk reduction</span>
+    <span class="text-zinc-600">&middot;</span>
+    <span><strong class="text-zinc-100">{{ platform_stats.active_scenarios }}</strong> active scenarios</span>
+    <span class="text-zinc-600">&middot;</span>
+    <span class="text-indigo-300">{{ model_card.model_version }} &middot; {{ "{:,}".format(model_card.dataset_size) }} clauses ({{ "%.1f"|format(model_card.test_accuracy * 100) }}% acc)</span>
+  </div>
+</section>
+
 <!-- Compact Negotiator Telemetry Strip -->
 <section class="panel mb-7">
   <div class="grid grid-cols-2 md:grid-cols-4 gap-4 divide-y md:divide-y-0 md:divide-x divide-white/[0.07]">
@@ -30,14 +58,27 @@
   </div>
 </section>
 
-<!-- Deal Dossiers Header -->
+<!-- Deal Dossiers Header + Join Duo Room Form -->
 <div class="flex flex-wrap items-end justify-between gap-4 mb-5">
   <div>
     <div class="eyebrow mb-1">Active Commercial Mandates</div>
     <h1 class="page-title">Deal Lobby</h1>
   </div>
-  <a href="/leaderboard" class="btn-secondary">Scan Custom Draft (.txt) &rarr;</a>
+  <div class="flex flex-wrap items-center gap-2.5">
+    <form action="/duel/join" method="post" class="flex items-center gap-1.5 bg-[#111114] border border-white/[0.10] rounded-lg p-1 pl-2.5">
+      <label for="duo-invite-input" class="eyebrow text-[10px] text-indigo-300 shrink-0">Join Duo</label>
+      <input id="duo-invite-input" type="text" name="invite_code" maxlength="6" required placeholder="6-CHAR CODE" class="w-28 bg-transparent text-xs font-mono uppercase text-zinc-100 placeholder-zinc-500 focus:outline-none tracking-wider" />
+      <button type="submit" class="px-2.5 py-1 rounded-md bg-indigo-500/90 hover:bg-indigo-500 text-white text-xs font-semibold">Join &rarr;</button>
+    </form>
+    <a href="/leaderboard" class="btn-secondary">Scan Custom Draft (.txt) &rarr;</a>
+  </div>
 </div>
+
+{% if join_error %}
+<div class="mb-5 px-4 py-2.5 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-xs">
+  {{ join_error }}
+</div>
+{% endif %}
 
 <!-- 3 Scenario Cards -->
 <div class="grid grid-cols-1 md:grid-cols-3 gap-5">
@@ -76,4 +117,48 @@
   </article>
   {% endfor %}
 </div>
+
+{% if recent_duels %}
+<!-- Active vs. Completed Deal Rooms -->
+<section class="panel mt-8">
+  <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+    <div>
+      <div class="eyebrow">DynamoDB Deal Ledger</div>
+      <h2 class="text-base font-semibold text-zinc-100 mt-0.5">Active &amp; Completed Negotiation Rooms</h2>
+    </div>
+    <span class="font-mono text-[11px] text-zinc-500">Latest {{ recent_duels|length }} rooms</span>
+  </div>
+  <div class="divide-y divide-white/[0.06]">
+    {% for d in recent_duels %}
+    {% set is_done = d.status == 'completed' or d.scored_user_update or d.current_turn >= max_turns %}
+    <div class="py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+      <div class="min-w-0">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="font-semibold text-zinc-100">{{ d.scenario_title }}</span>
+          {% if is_done %}
+            <span class="risk-badge risk-safe">Completed / Scored</span>
+          {% else %}
+            <span class="risk-badge risk-warn">In Progress ({{ d.current_turn }}/{{ max_turns }})</span>
+          {% endif %}
+          <span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-white/[0.06] text-zinc-400">{{ d.mode|upper }}</span>
+          {% if d.mode == 'duo' and d.invite_code %}
+            <span class="font-mono text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/15 border border-indigo-400/25 text-indigo-300">Code: {{ d.invite_code }}</span>
+          {% endif %}
+        </div>
+        <div class="font-mono text-[11px] text-zinc-500 mt-0.5">
+          {{ d.duel_id }} &middot; Host: {{ d.owner_id }} &middot; {{ d.participants|length }}/{% if d.mode == 'duo' %}2{% else %}1{% endif %} player{% if d.mode == 'duo' %}s{% endif %}
+        </div>
+      </div>
+      <div class="flex items-center gap-2 shrink-0">
+        {% if is_done %}
+          <a href="/results/{{ d.duel_id }}" class="btn-secondary">Inspect Scorecard &rarr;</a>
+        {% else %}
+          <a href="/duel/{{ d.duel_id }}" class="btn-primary py-1.5 px-3 text-xs">Resume Duel &rarr;</a>
+        {% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
 {% endblock %}

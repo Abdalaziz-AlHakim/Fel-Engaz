@@ -98,6 +98,7 @@ def _normalize_user(raw: Dict[str, Any], user_id: str) -> Dict[str, Any]:
     return {
         "user_id": sanitize_user_id(data.get("user_id") or user_id),
         "display_name": str(data.get("display_name") or user_id),
+        "email": str(data.get("email") or ""),
         "role_title": str(data.get("role_title") or "Negotiator"),
         "streak_days": int(data.get("streak_days", 1)),
         "total_points": int(data.get("total_points", 100)),
@@ -119,11 +120,35 @@ def _normalize_duel(raw: Dict[str, Any]) -> Dict[str, Any]:
         "max_notice_days": int(fallbacks.get("max_notice_days", 30)),
         "min_uptime_sla_pct": float(fallbacks.get("min_uptime_sla_pct", 99.9)),
     }
+    owner_id = sanitize_user_id(data.get("owner_id") or data.get("user_id"))
+    data["owner_id"] = owner_id
+    data["user_id"] = owner_id
+    raw_mode = str(data.get("mode") or "solo").lower()
+    data["mode"] = "duo" if raw_mode in ("duo", "squad") else "solo"
+    data["invite_code"] = str(data.get("invite_code") or "").upper()
+    data.setdefault("assigned_role", "Risk & Liability Lead")
+
+    raw_participants = data.get("participants")
+    if not isinstance(raw_participants, list) or not raw_participants:
+        data["participants"] = [{"user_id": owner_id, "role": data["assigned_role"]}]
+    else:
+        norm_p = []
+        seen = set()
+        for p in raw_participants:
+            if isinstance(p, dict) and p.get("user_id"):
+                pid = sanitize_user_id(p["user_id"])
+                if pid not in seen:
+                    seen.add(pid)
+                    norm_p.append({"user_id": pid, "role": str(p.get("role") or "Co-Negotiator")})
+        data["participants"] = norm_p or [{"user_id": owner_id, "role": data["assigned_role"]}]
+
+    raw_msgs = data.get("team_messages")
+    data["team_messages"] = list(raw_msgs) if isinstance(raw_msgs, list) else []
+    data["turn_holder"] = sanitize_user_id(data.get("turn_holder") or owner_id)
+
     data.setdefault("turns", [])
     data.setdefault("clauses", [])
     data.setdefault("current_turn", len(data["turns"]))
-    data.setdefault("mode", "solo")
-    data.setdefault("assigned_role", "Risk & Liability Lead")
     data.setdefault("scenario_title", "Contract Duel")
     data.setdefault("counterparty", "Vendor")
     data.setdefault("started_epoch", int(datetime.now(timezone.utc).timestamp()))
@@ -177,6 +202,25 @@ def get_or_create_user(user_id: str) -> Dict[str, Any]:
     return _normalize_user(new_user, clean_id)
 
 
+def upsert_authenticated_user(
+    user_id: str, display_name: str = "", email: str = ""
+) -> Dict[str, Any]:
+    """Sync a Cognito or Demo authenticated user into FelEngaz_Users without losing stats."""
+    clean_id = sanitize_user_id(user_id)
+    user = get_or_create_user(clean_id)
+    changed = False
+    if display_name and display_name.strip() and user.get("display_name") in ("", clean_id):
+        user["display_name"] = display_name.strip()[:60]
+        changed = True
+    if email and email.strip() and user.get("email") != email.strip():
+        user["email"] = email.strip()[:120]
+        changed = True
+    if changed:
+        user["updated_at"] = now_iso()
+        USERS_TABLE.put_item(Item=to_decimal(user))
+    return _normalize_user(user, clean_id)
+
+
 def update_user_progress(
     user_id: str,
     points_delta: int,
@@ -207,6 +251,76 @@ def update_user_progress(
 
     USERS_TABLE.put_item(Item=to_decimal(user))
     return _normalize_user(user, clean_id)
+
+
+def get_platform_stats() -> Dict[str, Any]:
+    """Compute live aggregate telemetry from FelEngaz_Duels and FelEngaz_Users for Page 1."""
+    try:
+        duels_raw = DUELS_TABLE.scan().get("Items", [])
+    except Exception:
+        duels_raw = []
+    try:
+        users_raw = USERS_TABLE.scan().get("Items", [])
+    except Exception:
+        users_raw = []
+
+    total_duels = len(duels_raw)
+    risk_reductions: List[int] = []
+    for raw in duels_raw:
+        d = from_decimal(raw)
+        turns = [t for t in d.get("turns", []) if not t.get("abstention_triggered")]
+        if len(turns) >= 2:
+            first_r = int(turns[0].get("ml_result", {}).get("risk_score", 50))
+            last_r = int(turns[-1].get("ml_result", {}).get("risk_score", 50))
+            if first_r > last_r:
+                risk_reductions.append(first_r - last_r)
+
+    avg_reduction = (
+        int(round(sum(risk_reductions) / len(risk_reductions)))
+        if risk_reductions
+        else 28
+    )
+    return {
+        "total_duels": total_duels,
+        "avg_risk_reduction": avg_reduction,
+        "active_scenarios": 3,
+        "total_users": max(len(users_raw), len(SEED_USERS)),
+    }
+
+
+def list_recent_duels(limit: int = 6, user_id: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Return recent duels sorted by updated_at desc, strictly filtered to user_id when given."""
+    try:
+        items = DUELS_TABLE.scan().get("Items", [])
+    except Exception:
+        return []
+    duels = [_normalize_duel(i) for i in items]
+    if user_id:
+        clean_uid = sanitize_user_id(user_id)
+        duels = [
+            d
+            for d in duels
+            if d.get("owner_id") == clean_uid
+            or any(p.get("user_id") == clean_uid for p in d.get("participants", []))
+        ]
+    duels.sort(key=lambda d: str(d.get("updated_at") or d.get("created_at") or ""), reverse=True)
+    return duels[:limit]
+
+
+def find_duel_by_invite_code(invite_code: str) -> Optional[Dict[str, Any]]:
+    """Find an active Duo room by its 6-character uppercase invite code."""
+    clean_code = (invite_code or "").strip().upper()
+    if not clean_code or len(clean_code) != 6:
+        return None
+    try:
+        items = DUELS_TABLE.scan().get("Items", [])
+    except Exception:
+        return None
+    for raw in items:
+        d = _normalize_duel(raw)
+        if d.get("mode") == "duo" and d.get("invite_code") == clean_code:
+            return d
+    return None
 
 
 def create_duel(duel_item: Dict[str, Any]) -> Dict[str, Any]:

@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Register | Fel-Engaz{% endblock %}
+
+{% block content %}
+<div class="max-w-lg mx-auto mt-4 panel space-y-4">
+  <div class="border-b border-white/[0.08] pb-3">
+    <div class="flex items-center justify-between gap-2">
+      <span class="eyebrow">Amazon Cognito Registration</span>
+      {% if cognito_active %}
+        <span class="risk-badge risk-safe">Cognito Live</span>
+      {% else %}
+        <span class="risk-badge risk-warn">Local / Demo Mode</span>
+      {% endif %}
+    </div>
+    <h1 class="page-title mt-1">Create Negotiator Account</h1>
+    <p class="text-xs text-zinc-400 mt-1">Registers your identity in Amazon Cognito (<code>eu-north-1</code>) and initializes your DynamoDB profile in <code>FelEngaz_Users</code>.</p>
+  </div>
+
+  {% if error_msg %}
+  <div class="px-3.5 py-2.5 rounded-lg bg-red-500/10 border border-red-500/30 text-red-300 text-xs">
+    {{ error_msg }}
+  </div>
+  {% endif %}
+
+  <form action="/register" method="post" data-loading-text="Creating Cognito Account..." class="space-y-3.5">
+    <input type="hidden" name="next_url" value="{{ next_url }}" />
+
+    <div>
+      <label for="reg-username" class="eyebrow block mb-1">Username (3&ndash;32 chars, letters/numbers/_/-)</label>
+      <input id="reg-username" type="text" name="username" required pattern="[A-Za-z0-9_-]{3,32}" value="{{ prev_username or '' }}" placeholder="e.g. ahmed_cloud" class="field font-mono" />
+    </div>
+
+    <div>
+      <label for="reg-display" class="eyebrow block mb-1">Display Name</label>
+      <input id="reg-display" type="text" name="display_name" required maxlength="60" value="{{ prev_display_name or '' }}" placeholder="e.g. Ahmed (Cloud Eng)" class="field" />
+    </div>
+
+    <div>
+      <label for="reg-email" class="eyebrow block mb-1">Email Address</label>
+      <input id="reg-email" type="email" name="email" required value="{{ prev_email or '' }}" placeholder="name@company.com" class="field" />
+    </div>
+
+    <div>
+      <label for="reg-password" class="eyebrow block mb-1">Password (8+ chars, upper, lower, number)</label>
+      <input id="reg-password" type="password" name="password" required minlength="8" autocomplete="new-password" placeholder="e.g. FelEngaz2026" class="field" />
+    </div>
+
+    <button type="submit" class="btn-primary w-full py-2.5 mt-1">
+      Register &amp; Enter War Room &rarr;
+    </button>
+  </form>
+
+  <div class="pt-2 border-t border-white/[0.07] text-xs text-zinc-400 flex items-center justify-between">
+    <span>Already registered?</span>
+    <a href="/login?next={{ next_url|urlencode }}" class="text-indigo-400 hover:text-indigo-300 font-medium">Sign in &rarr;</a>
+  </div>
+</div>
+{% endblock %}

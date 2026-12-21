@@ -1,0 +1,68 @@
+name: Deploy Fel-Engaz to AWS ECS (eu-north-1)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+env:
+  AWS_REGION: eu-north-1
+  ECR_REGISTRY: 775981996419.dkr.ecr.eu-north-1.amazonaws.com
+  ECR_REPOSITORY: fel-engaz-app
+  ECS_CLUSTER: fel-engaz-cluster
+  ECS_SERVICE: fel-engaz-service
+  ALB_HEALTH_URL: http://fel-engaz-alb-171198445.eu-north-1.elb.amazonaws.com/health
+
+jobs:
+  build-and-deploy:
+    name: Build, Push ECR & Deploy ECS
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (eu-north-1)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push Docker image (latest + commit SHA)
+        run: |
+          IMAGE_URI="${{ env.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}"
+          docker build -t "${IMAGE_URI}:latest" -t "${IMAGE_URI}:${{ github.sha }}" .
+          docker push "${IMAGE_URI}:latest"
+          docker push "${IMAGE_URI}:${{ github.sha }}"
+
+      - name: Force new ECS service deployment and wait for stability
+        run: |
+          aws ecs update-service \
+            --cluster "${{ env.ECS_CLUSTER }}" \
+            --service "${{ env.ECS_SERVICE }}" \
+            --force-new-deployment \
+            --region "${{ env.AWS_REGION }}"
+          aws ecs wait services-stable \
+            --cluster "${{ env.ECS_CLUSTER }}" \
+            --services "${{ env.ECS_SERVICE }}" \
+            --region "${{ env.AWS_REGION }}"
+
+      - name: Verify live ALB /health endpoint returns HTTP 200
+        run: |
+          for i in $(seq 1 12); do
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" "${{ env.ALB_HEALTH_URL }}")
+            echo "Attempt ${i}: HTTP ${STATUS}"
+            if [ "${STATUS}" = "200" ]; then
+              echo "Deployment healthy!"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Health check failed after 12 attempts."
+          exit 1

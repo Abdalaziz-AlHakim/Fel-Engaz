@@ -2,6 +2,16 @@
 {% block title %}Role &amp; Strategy Setup | Fel-Engaz{% endblock %}
 
 {% block content %}
+<details class="guide-callout">
+  <summary class="flex items-center justify-between font-medium text-zinc-200">
+    <span>How This Works &mdash; Role &amp; Guardrail Setup</span>
+    <span class="font-mono text-[10px] text-indigo-400">Guide &darr;</span>
+  </summary>
+  <p class="mt-2">
+    Choose <strong>Solo Duel</strong> (strictly private to your account) or <strong>Duo / Squad Room</strong> (generates a 6-character invite code so a second logged-in negotiator can join, discuss privately in Team Huddle, and alternate turns against the AI counterparty).
+  </p>
+</details>
+
 <div class="mb-6">
   <a href="/" class="text-xs text-zinc-500 hover:text-zinc-300">&larr; Back to Lobby</a>
   <div class="flex flex-wrap items-baseline justify-between gap-3 mt-1.5">
@@ -34,10 +44,10 @@
           </div>
         </label>
         <label class="flex items-start gap-2.5 bg-[#09090b] border border-white/[0.10] hover:border-white/[0.22] rounded-lg p-3 cursor-pointer">
-          <input type="radio" name="mode" value="squad" class="mt-1 accent-indigo-400" />
+          <input type="radio" name="mode" value="duo" class="mt-1 accent-indigo-400" />
           <div>
-            <div class="text-sm font-semibold text-zinc-100">Squad Room</div>
-            <div class="text-xs text-zinc-500">Coordinate role handoffs</div>
+            <div class="text-sm font-semibold text-zinc-100">Duo Room (2 Players)</div>
+            <div class="text-xs text-zinc-500">Invite code + private Team Huddle</div>
           </div>
         </label>
       </div>

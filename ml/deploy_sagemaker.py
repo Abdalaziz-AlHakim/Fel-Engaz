@@ -245,7 +245,7 @@ def main() -> None:
     # Deploy ONLY a Serverless Inference Endpoint (never Real-Time)
     delete_existing_endpoint_if_present(sm_client, ENDPOINT_NAME)
     serverless_config = ServerlessInferenceConfig(
-        memory_size_in_mb=2048,
+        memory_size_in_mb=3072,
         max_concurrency=5,
     )
 
@@ -258,6 +258,7 @@ def main() -> None:
         sagemaker_session=sm_session,
         code_location=f"s3://{bucket_name}/ml-artifacts/code",
         name="fel-engaz-risk-model",
+        env={"SAGEMAKER_MODEL_SERVER_WORKERS": "1"},
     )
 
     # Clean up prior model name if redeploying
@@ -269,7 +270,7 @@ def main() -> None:
 
     print(
         f"Deploying Serverless Inference Endpoint '{ENDPOINT_NAME}' "
-        "(memory=2048 MB, max_concurrency=5)..."
+        "(memory=3072 MB, max_concurrency=5, workers=1)..."
     )
     sk_model.deploy(
         endpoint_name=ENDPOINT_NAME,

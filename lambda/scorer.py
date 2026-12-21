@@ -229,11 +229,21 @@ def _deterministic_negotiation_fallback(
     hard_floor_hit: bool,
     hard_floor_reason: Optional[str],
     user_proposal: str,
+    prior_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Guaranteed deterministic negotiation response if Groq API is unavailable or unconfigured."""
     category = features["clause_category"]
     risk_label = ml_result.get("risk_label", "Warning")
-    risk_score = ml_result.get("risk_score", 50)
+    risk_score = int(ml_result.get("risk_score", 50))
+    prior = prior_context or {}
+    prev_risk = prior.get("previous_risk_score")
+    delta_note = ""
+    if prev_risk is not None:
+        delta = risk_score - int(prev_risk)
+        if delta < 0:
+            delta_note = f" We note your edit lowered clause risk by {abs(delta)} points ({prev_risk} -> {risk_score})."
+        elif delta > 0:
+            delta_note = f" Your latest draft actually increased risk by {delta} points ({prev_risk} -> {risk_score})."
 
     redlines = {
         "liability": (
@@ -264,7 +274,7 @@ def _deterministic_negotiation_fallback(
 
     if hard_floor_hit:
         counterparty_reply = (
-            f"We reviewed your Turn {turn_number} proposal, but we cannot sign off on those terms as drafted. "
+            f"We reviewed your Turn {turn_number} proposal, but we cannot sign off on those terms as drafted.{delta_note} "
             f"{hard_floor_reason} If you can commit to an annual upfront Order Form, we can meet halfway "
             "with the compromise redline below."
         )
@@ -272,13 +282,13 @@ def _deterministic_negotiation_fallback(
     elif risk_score >= 60:
         counterparty_reply = (
             f"Our commercial team understands your concern with the {risk_label} exposure in this "
-            f"{category.replace('_', ' ')} clause. On Turn {turn_number}, we can narrow the vendor-favorable "
+            f"{category.replace('_', ' ')} clause.{delta_note} On Turn {turn_number}, we can narrow the vendor-favorable "
             "language to our standard enterprise fallback."
         )
         concession_status = "partial_concession"
     else:
         counterparty_reply = (
-            f"This {category.replace('_', ' ')} clause is already close to market standard ({risk_label}). "
+            f"This {category.replace('_', ' ')} clause is now close to market standard ({risk_label}).{delta_note} "
             "We are comfortable proceeding with minor clarifying edits."
         )
         concession_status = "accepted_with_minor_edits"
@@ -302,26 +312,36 @@ def call_groq_negotiation(
     hard_floor_hit: bool,
     hard_floor_reason: Optional[str],
     user_proposal: str,
+    prior_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """Call Groq REST API with openai/gpt-oss-20b (fallback openai/gpt-oss-120b), never failing."""
     api_key = os.environ.get("GROQ_API_KEY", "").strip()
     if not api_key:
         return _deterministic_negotiation_fallback(
-            features, ml_result, turn_number, hard_floor_hit, hard_floor_reason, user_proposal
+            features, ml_result, turn_number, hard_floor_hit, hard_floor_reason, user_proposal, prior_context
         )
+
+    prior = prior_context or {}
+    prev_risk = prior.get("previous_risk_score")
+    curr_risk = int(ml_result.get("risk_score", 50))
+    risk_delta = (curr_risk - int(prev_risk)) if prev_risk is not None else None
+    prev_flags = set(prior.get("previous_flags") or [])
+    curr_flags = set(ml_result.get("triggered_flags") or [])
+    resolved_flags = sorted(prev_flags - curr_flags) if prev_flags else []
 
     system_prompt = (
         "You are senior B2B SaaS vendor legal counsel inside the Fel-Engaz Contract Negotiation Simulator. "
         "Respond ONLY with a valid JSON object containing keys: "
-        "counterparty_reply (string, 2-3 concise, realistic sentences referencing the active clause category, "
-        "turn number, and exact commercial trade-off), "
+        "counterparty_reply (string, 2-3 concise, realistic sentences directly reacting to the user's latest "
+        "redline edit, turn number out of 5, risk_delta if prior turns exist, and exact commercial trade-off), "
         "proposed_redline (string, a concrete 1-2 sentence revised contract clause), "
         "concession_status (one of: held_firm, partial_concession, accepted_with_minor_edits), "
         "and negotiation_tips (array of 2 crisp tactical strings). "
         "Rules: (1) If hard_floor_hit is true, you MUST set concession_status='held_firm', cite the hard floor, "
         "and require a reciprocal commercial concession (e.g., annual upfront billing or 24-month term). "
-        "(2) On Turn 1-2, push back realistically rather than folding immediately. "
-        "(3) Stay strictly grounded in the clause text and triggered_flags; never invent unrelated legal claims."
+        "(2) If prior_context is present, explicitly acknowledge whether the user's edit improved or worsened risk "
+        "or resolved specific flags, rather than repeating generic responses. "
+        "(3) On Turns 1-2 push back realistically; on Turns 3-5 show measured flexibility if the user offered a fair trade-off."
     )
 
     user_content = json.dumps(
@@ -330,12 +350,19 @@ def call_groq_negotiation(
             "max_turns": 5,
             "clause_category": features["clause_category"],
             "clause_text": features["clause_text"],
-            "ml_risk_score": ml_result.get("risk_score"),
+            "ml_risk_score": curr_risk,
             "ml_risk_label": ml_result.get("risk_label"),
-            "triggered_flags": ml_result.get("triggered_flags", []),
+            "triggered_flags": list(curr_flags),
             "user_proposal": user_proposal or "Requesting balanced enterprise terms.",
             "hard_floor_hit": hard_floor_hit,
             "hard_floor_reason": hard_floor_reason,
+            "prior_context": {
+                "previous_risk_score": prev_risk,
+                "risk_delta": risk_delta,
+                "resolved_flags": resolved_flags,
+                "previous_clause_excerpt": str(prior.get("previous_clause_text", ""))[:400],
+                "recent_history": prior.get("turn_history_summary", [])[-2:],
+            },
         }
     )
 
@@ -382,7 +409,7 @@ def call_groq_negotiation(
             continue
 
     return _deterministic_negotiation_fallback(
-        features, ml_result, turn_number, hard_floor_hit, hard_floor_reason, user_proposal
+        features, ml_result, turn_number, hard_floor_hit, hard_floor_reason, user_proposal, prior_context
     )
 
 
@@ -465,9 +492,10 @@ def lambda_handler(event: Dict[str, Any], context: Any) -> Dict[str, Any]:
         features, ml_result, turn_number, user_proposal
     )
 
-    # 4. Groq LLM negotiation response (with deterministic fallback)
+    # 4. Groq LLM negotiation response (turn-aware with prior_context + deterministic fallback)
+    prior_context = payload.get("prior_context") if isinstance(payload.get("prior_context"), dict) else None
     negotiation = call_groq_negotiation(
-        features, ml_result, turn_number, hard_floor_hit, hard_floor_reason, user_proposal
+        features, ml_result, turn_number, hard_floor_hit, hard_floor_reason, user_proposal, prior_context
     )
     latency_ms = int(round((time.perf_counter() - t0) * 1000))
     model_used = str(negotiation.get("model_used", "deterministic-fallback"))

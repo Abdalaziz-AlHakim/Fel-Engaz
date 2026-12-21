@@ -2,11 +2,22 @@
 {% block title %}Executive Scorecard | Fel-Engaz{% endblock %}
 
 {% block content %}
+<details class="no-print guide-callout">
+  <summary class="flex items-center justify-between font-medium text-zinc-200">
+    <span>How This Works &mdash; Executive Scorecard</span>
+    <span class="font-mono text-[10px] text-indigo-400">Guide &darr;</span>
+  </summary>
+  <p class="mt-2">
+    Your overall score blends <strong>Risk Shield</strong> (final SageMaker risk), <strong>Deal Value</strong> (concessions won vs. hard floors), <strong>Trade-Off Efficiency</strong>, and <strong>Execution Speed</strong>. Click <strong>Print / Export PDF</strong> to generate a clean one-page executive memo.
+  </p>
+</details>
+
 <div class="flex flex-wrap items-end justify-between gap-4 pb-5 mb-6 border-b border-white/[0.08]">
   <div>
     <div class="flex flex-wrap items-center gap-2">
       <span class="eyebrow font-mono">{{ duel.duel_id }} &middot; Executive Negotiation Memo</span>
       <span class="font-mono text-[10px] px-2 py-0.5 rounded bg-white/[0.06] border border-white/[0.08] text-zinc-400">SageMaker Serverless + Groq</span>
+      <span class="font-mono text-[10px] px-2 py-0.5 rounded bg-indigo-500/10 border border-indigo-400/25 text-indigo-300">{{ model_card.model_version }} &middot; {{ (model_card.dataset_size // 1000) }}k Clauses ({{ "%.1f"|format(model_card.test_accuracy * 100) }}% acc)</span>
       {% if scorecard.fallback_used or scorecard.last_model_used == 'deterministic-fallback' %}
         <span class="font-mono text-[10px] px-2 py-0.5 rounded bg-amber-500/10 border border-amber-500/30 text-amber-300">
           {% if scorecard.avg_latency_ms > 0 %}~{{ "%.1f"|format(scorecard.avg_latency_ms / 1000) }}s &middot; {% endif %}Fallback Active
@@ -99,10 +110,21 @@
     <canvas id="radarChart" height="220"></canvas>
   </div>
   <div class="panel">
-    <div class="eyebrow mb-3">Clause Risk Trajectory (Lower is Safer)</div>
+    <div class="eyebrow mb-3">Concession Trajectory (Risk Score per Turn 1&ndash;5)</div>
     <canvas id="riskChart" height="220"></canvas>
   </div>
 </div>
+
+{% if before_after_diff_html %}
+<!-- Before vs. After Executive Redline Comparison (Print-Friendly) -->
+<div class="panel mb-6 space-y-3">
+  <div class="flex items-center justify-between gap-2">
+    <span class="eyebrow">Before vs. After Clause Comparison (Redline Diff)</span>
+    <span class="font-mono text-[10px] text-zinc-500"><span class="text-red-300">removed risky terms</span> &middot; <span class="text-emerald-300">added protections</span></span>
+  </div>
+  <div class="diff-box">{{ before_after_diff_html|safe }}</div>
+</div>
+{% endif %}
 
 <!-- Turn Breakdown Table -->
 <div class="panel">
