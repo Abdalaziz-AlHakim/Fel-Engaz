@@ -29,6 +29,6 @@
 | **M1** | Hussien Abdalfattah | VPC, subnets, NAT/Gateway endpoints, EC2/ECS/ALB compute |
 | **M2** | Osama Youssry | Private S3 static assets & CloudFront OAC delivery |
 | **M3** | Mohammed Ashraf | Regional & CloudFront AWS WAF policies and edge security |
-| **M4** | Abdalaziz Atef | API Gateway, Lambda scorer, SageMaker Serverless (`RF-v3`), & LLM integration |
+| **M4** | Abdalaziz Atef (C) | API Gateway, Lambda scorer, SageMaker Serverless (`RF-v3`), & LLM integration |
 | **M5** | Youssef Kady | FastAPI negotiation engine, guardrails, Duo rooms, & scoring logic |
 | **M6** | Mohammed Osama | UI/themes, splash & mascot experience, DynamoDB persistence, & observability |
