@@ -64,11 +64,22 @@
       <div class="text-xs text-zinc-500">Synced with DynamoDB</div>
     </div>
     <div class="pt-3 md:pt-0 md:pl-5 flex flex-col justify-between">
+      {% if has_blind_spot_data %}
       <div>
         <div class="eyebrow">Top Blind Spot</div>
         <div class="text-sm font-semibold text-amber-400 mt-1">{{ category_labels.get(current_user.weakest_category, current_user.weakest_category) }}</div>
       </div>
       <a href="/progress" class="text-xs text-indigo-400 hover:text-indigo-300 mt-1 inline-block">Run targeted drill &rarr;</a>
+      {% else %}
+      <div>
+        <div class="eyebrow">Top Blind Spot</div>
+        <div class="text-xs font-medium text-zinc-300 mt-1">Not enough data yet &mdash; complete a duel to detect blind spots</div>
+      </div>
+      <div class="flex flex-wrap items-center gap-3 mt-1">
+        <a href="/setup/cloud-analytics-vendor" class="text-xs text-emerald-400 hover:text-emerald-300 font-medium">Launch First Duel &rarr;</a>
+        <a href="/progress" class="text-xs text-indigo-400 hover:text-indigo-300">Starter Drill &rarr;</a>
+      </div>
+      {% endif %}
     </div>
   </div>
 </section>

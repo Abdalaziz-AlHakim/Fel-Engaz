@@ -1,22 +1,51 @@
-name: Deploy Fel-Engaz to AWS ECS (eu-north-1)
+name: CI & Deploy Fel-Engaz to AWS ECS (eu-north-1)
 
 on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
+    inputs:
+      health_url:
+        description: "Health check URL after ECS deployment"
+        required: false
+        default: "https://fel-engaz.duckdns.org/health"
 
 env:
   AWS_REGION: eu-north-1
-  ECR_REGISTRY: 775981996419.dkr.ecr.eu-north-1.amazonaws.com
   ECR_REPOSITORY: fel-engaz-app
   ECS_CLUSTER: fel-engaz-cluster
   ECS_SERVICE: fel-engaz-service
-  ALB_HEALTH_URL: http://fel-engaz-alb-171198445.eu-north-1.elb.amazonaws.com/health
 
 jobs:
+  ci-verify:
+    name: CI — Python Syntax & Docker Build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Verify Python syntax across app, lambda, ml, and infra
+        run: |
+          python -m compileall -q app lambda ml infra
+
+      - name: Verify Docker image builds cleanly
+        run: |
+          docker build -t fel-engaz-app:ci .
+
   build-and-deploy:
-    name: Build, Push ECR & Deploy ECS
+    name: Deploy — Push ECR & Update ECS (Manual Dispatch)
+    needs: ci-verify
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
 
     steps:
@@ -35,8 +64,10 @@ jobs:
         uses: aws-actions/amazon-ecr-login@v2
 
       - name: Build and push Docker image (latest + commit SHA)
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
         run: |
-          IMAGE_URI="${{ env.ECR_REGISTRY }}/${{ env.ECR_REPOSITORY }}"
+          IMAGE_URI="${ECR_REGISTRY}/${{ env.ECR_REPOSITORY }}"
           docker build -t "${IMAGE_URI}:latest" -t "${IMAGE_URI}:${{ github.sha }}" .
           docker push "${IMAGE_URI}:latest"
           docker push "${IMAGE_URI}:${{ github.sha }}"
@@ -53,11 +84,13 @@ jobs:
             --services "${{ env.ECS_SERVICE }}" \
             --region "${{ env.AWS_REGION }}"
 
-      - name: Verify live ALB /health endpoint returns HTTP 200
+      - name: Verify live /health endpoint returns HTTP 200
+        env:
+          HEALTH_URL: ${{ github.event.inputs.health_url || 'https://fel-engaz.duckdns.org/health' }}
         run: |
           for i in $(seq 1 12); do
-            STATUS=$(curl -s -o /dev/null -w "%{http_code}" "${{ env.ALB_HEALTH_URL }}")
-            echo "Attempt ${i}: HTTP ${STATUS}"
+            STATUS=$(curl -sL -o /dev/null -w "%{http_code}" "${HEALTH_URL}")
+            echo "Attempt ${i}: HTTP ${STATUS} (${HEALTH_URL})"
             if [ "${STATUS}" = "200" ]; then
               echo "Deployment healthy!"
               exit 0

@@ -33,12 +33,17 @@
     <div class="px-3 py-1.5 rounded-lg bg-[#111114] border border-white/[0.08] text-xs font-mono text-zinc-300">
       {% if is_round_complete %}
         <span class="text-emerald-400 font-semibold">Round Complete ({{ max_turns }}/{{ max_turns }})</span>
+      {% elif duel.scored_user_update %}
+        <span class="text-emerald-400 font-semibold">Deal Closed</span>
       {% else %}
         Turn <strong class="text-zinc-100">{{ duel.current_turn }}/{{ max_turns }}</strong>
       {% endif %}
-      &middot; Elapsed <span id="duel-timer" class="text-emerald-400">00:00</span>
+      &middot; Elapsed <span id="duel-timer" class="text-emerald-400">00:00</span>{% if is_timer_frozen %} <span class="text-zinc-500">(Final)</span>{% endif %}
     </div>
-    {% if duel.turns and not duel.scored_user_update %}
+    <span id="ten-min-reminder" class="hidden no-print px-2.5 py-1 rounded-md bg-amber-500/10 border border-amber-500/30 text-amber-300 font-mono text-[11px]">
+      10m+ elapsed &mdash; wrap up turns when ready
+    </span>
+    {% if duel.turns and not duel.scored_user_update and not is_round_complete %}
     <form action="/duel/{{ duel.duel_id }}/undo" method="post" data-loading-steps="Reverting last turn...|Syncing Deal Ledger..." class="inline">
       <button type="submit" class="btn-secondary text-xs">Undo Last Turn</button>
     </form>
@@ -225,7 +230,7 @@
             <span class="eyebrow text-indigo-300">Team Huddle (Private)</span>
             <p class="text-[11px] text-zinc-500 mt-0.5">Discuss strategy privately &mdash; never sent to counterparty AI.</p>
           </div>
-          <span class="font-mono text-[10px] text-emerald-400">Sync 4s</span>
+          <span class="font-mono text-[10px] text-emerald-400">Sync 8s</span>
         </div>
         <div id="huddle-messages" class="max-h-48 overflow-y-auto space-y-2 bg-[#09090b] border border-white/[0.08] rounded-lg p-3 text-xs">
           {% if duel.team_messages %}
@@ -303,6 +308,7 @@
       </div>
 
       <form id="duel-submit-form" action="/duel/{{ duel.duel_id }}/submit" method="post" data-loading-steps="Reading your defense...|Scanning risk delta &amp; guardrails...|Counterparty counsel weighing trade-offs...|Drafting counter-redline response..." class="space-y-4">
+        <input type="hidden" name="expected_turn" value="{{ duel.current_turn }}" />
         <div>
           <label for="clause-select" class="eyebrow block mb-1.5">Select Clause</label>
           <select id="clause-select" name="clause_id" onchange="loadClausePreset()" class="field">
@@ -647,12 +653,14 @@
       if (s) s.classList.add("hidden");
     }
   }
+  let isSubmittingTurn = false;
   (function initThinkingStage() {
     const form = document.getElementById("duel-submit-form");
     const panel = document.getElementById("counterparty-thinking");
     const statusEl = document.getElementById("thinking-status-copy");
     if (!form || !panel) return;
     form.addEventListener("submit", () => {
+      isSubmittingTurn = true;
       panel.classList.remove("hidden");
       panel.scrollIntoView({ behavior: "smooth", block: "nearest" });
       let stepIdx = 0;
@@ -672,20 +680,27 @@
     });
   })();
 
-  let elapsed = Math.max(0, Math.floor(Date.now() / 1000) - {{ duel.started_epoch }});
+  const isTimerFrozen = {{ 'true' if is_timer_frozen else 'false' }};
+  let elapsed = isTimerFrozen
+    ? {{ frozen_elapsed_sec if frozen_elapsed_sec is not none else 0 }}
+    : Math.max(0, Math.floor(Date.now() / 1000) - {{ duel.started_epoch }});
   function renderTimer() {
     const m = String(Math.floor(elapsed / 60)).padStart(2, "0");
     const s = String(elapsed % 60).padStart(2, "0");
     const el = document.getElementById("duel-timer");
     if (el) el.textContent = `${m}:${s}`;
+    const rem = document.getElementById("ten-min-reminder");
+    if (rem) {
+      rem.classList.toggle("hidden", isTimerFrozen || elapsed < 600);
+    }
   }
   renderTimer();
-  {% if not is_round_complete %}
-  setInterval(() => {
-    elapsed += 1;
-    renderTimer();
-  }, 1000);
-  {% endif %}
+  if (!isTimerFrozen) {
+    setInterval(() => {
+      elapsed += 1;
+      renderTimer();
+    }, 1000);
+  }
 
   {% if duel.mode == 'duo' %}
   function copyInviteCode() {
@@ -763,6 +778,10 @@
   let knownParticipantCount = {{ duel.participants|length }};
   const currentViewerId = "{{ current_user.user_id }}";
   setInterval(async () => {
+    // Pause polling when tab is hidden, turn is submitting, or user is actively editing redline text
+    if (document.hidden || isSubmittingTurn) return;
+    const activeId = document.activeElement ? document.activeElement.id : "";
+    if (activeId === "clause-text" || activeId === "user-proposal") return;
     try {
       const resp = await fetch("/duel/{{ duel.duel_id }}/state", { cache: "no-store" });
       if (!resp.ok) return;
@@ -820,7 +839,7 @@
         setTimeout(() => window.location.reload(), 900);
       }
     } catch (e) {}
-  }, 4000);
+  }, 8000);
   {% endif %}
 </script>
 {% endblock %}

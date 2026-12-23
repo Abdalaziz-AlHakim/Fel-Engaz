@@ -40,10 +40,12 @@ from app.aws_clients import (
     get_duel,
     get_or_create_user,
     get_platform_stats,
+    join_duo_participant_atomic,
     list_recent_duels,
     now_iso,
     sanitize_user_id,
     save_duel,
+    save_duel_if_turn_matches,
     score_clause_via_api,
     seed_users_if_empty,
     update_user_progress,
@@ -360,6 +362,18 @@ def _resolve_community_event(request: Request) -> Dict[str, str]:
     return COMMUNITY_EVENTS["zero_trap_week"]
 
 
+def _has_blind_spot_history(user: Dict[str, Any]) -> bool:
+    """Return True only when a user has real duel or drill scoring history."""
+    if not user or user.get("user_id") == "guest":
+        return False
+    if int(user.get("duels_completed", 0)) > 0:
+        return True
+    if user.get("last_drill"):
+        return True
+    scores = user.get("category_scores") or {}
+    return any(int(v) != 65 for v in scores.values())
+
+
 def _base_context(request: Request, active_nav: str, user: Dict[str, Any]) -> Dict[str, Any]:
     sess = _get_session(request)
     return {
@@ -367,6 +381,7 @@ def _base_context(request: Request, active_nav: str, user: Dict[str, Any]) -> Di
         "active_nav": active_nav,
         "cloudfront_url": CLOUDFRONT_URL,
         "current_user": user,
+        "has_blind_spot_data": _has_blind_spot_history(user),
         "category_labels": CATEGORY_LABELS,
         "playbook_hints": PLAYBOOK_HINTS,
         "model_card": MODEL_CARD,
@@ -653,9 +668,10 @@ async def join_duo_room(
 
     taken_roles = {p.get("role") for p in participants}
     teammate_role = next((r for r in ROLES if r not in taken_roles), ROLES[-1])
-    participants.append({"user_id": uid, "role": teammate_role})
-    duel["participants"] = participants
-    save_duel(duel)
+    joined = join_duo_participant_atomic(duel["duel_id"], uid, teammate_role)
+    if not joined:
+        msg = urllib.parse.quote_plus("That Duo room is already full (2/2 negotiators).")
+        return RedirectResponse(url=f"/?join_error={msg}", status_code=303)
 
     notice = urllib.parse.quote_plus(
         f"Joined Duo room ({clean_code}) as {teammate_role}. Use Team Huddle to coordinate before submitting!"
@@ -824,6 +840,11 @@ async def duel_room(request: Request, duel_id: str) -> Any:
     ctx["latest_diff_html"] = latest_diff_html
     ctx["max_turns"] = MAX_TURNS
     ctx["is_round_complete"] = current_turn >= MAX_TURNS
+    is_timer_frozen = (current_turn >= MAX_TURNS) or bool(duel.get("scored_user_update"))
+    ctx["is_timer_frozen"] = is_timer_frozen
+    started_ep = int(duel.get("started_epoch", int(time.time())))
+    ended_ep = int(duel.get("ended_epoch") or int(time.time()))
+    ctx["frozen_elapsed_sec"] = max(0, ended_ep - started_ep) if is_timer_frozen else None
     ctx["is_seat_owner"] = duel.get("owner_id") == user["user_id"]
     ctx["is_turn_holder"] = duel.get("turn_holder") == user["user_id"]
     ctx["guardrail_checks"] = _evaluate_guardrails(duel.get("fallback_rules", {}), latest_turn)
@@ -921,6 +942,9 @@ async def undo_last_turn(request: Request, duel_id: str) -> Any:
         msg = urllib.parse.quote_plus("Deal is already closed and scored — Undo is locked.")
         return RedirectResponse(url=f"/duel/{duel_id}?notice={msg}", status_code=303)
     turns = list(duel.get("turns", []))
+    if len(turns) >= MAX_TURNS:
+        msg = urllib.parse.quote_plus(f"Round complete ({MAX_TURNS}/{MAX_TURNS} turns) — Undo is locked.")
+        return RedirectResponse(url=f"/duel/{duel_id}?notice={msg}", status_code=303)
     if not turns:
         msg = urllib.parse.quote_plus("No turns to undo yet.")
         return RedirectResponse(url=f"/duel/{duel_id}?notice={msg}", status_code=303)
@@ -929,6 +953,7 @@ async def undo_last_turn(request: Request, duel_id: str) -> Any:
     duel["current_turn"] = len(turns)
     duel["status"] = "active"
     duel["turn_holder"] = uid
+    duel.pop("ended_epoch", None)
     save_duel(duel)
     msg = urllib.parse.quote_plus(
         f"Undid Turn {removed.get('turn_number', len(turns) + 1)}. Edit your redline and re-submit."
@@ -968,6 +993,7 @@ async def submit_duel_turn(
     clause_category: str = Form("liability"),
     clause_text: str = Form(""),
     user_proposal: str = Form(""),
+    expected_turn: Optional[int] = Form(None),
 ) -> Any:
     _enforce_rate_limit(request, "write", max_requests=40, window_seconds=60)
     duel = get_duel(duel_id)
@@ -982,6 +1008,11 @@ async def submit_duel_turn(
         return RedirectResponse(url=f"/duel/{duel_id}?error={msg}", status_code=303)
 
     current_turn = int(duel.get("current_turn", len(duel.get("turns", []))))
+    if expected_turn is not None and int(expected_turn) != current_turn:
+        msg = urllib.parse.quote_plus(
+            f"Room already advanced to Turn {current_turn}/{MAX_TURNS} — refreshed to latest state."
+        )
+        return RedirectResponse(url=f"/duel/{duel_id}?notice={msg}", status_code=303)
     if current_turn >= MAX_TURNS:
         msg = urllib.parse.quote_plus(
             f"Round complete ({MAX_TURNS}/{MAX_TURNS} turns). Close the deal to view your scorecard or start a new duel."
@@ -1104,7 +1135,13 @@ async def submit_duel_turn(
         duel["turn_holder"] = other
     if next_turn >= MAX_TURNS:
         duel["status"] = "ready_for_scorecard"
-    save_duel(duel)
+        duel["ended_epoch"] = int(time.time())
+    saved = save_duel_if_turn_matches(duel, current_turn)
+    if not saved:
+        msg = urllib.parse.quote_plus(
+            "Your teammate just submitted this turn — room synced to the latest turn."
+        )
+        return RedirectResponse(url=f"/duel/{duel_id}?notice={msg}", status_code=303)
 
     return RedirectResponse(url=f"/duel/{duel_id}{error_param}", status_code=303)
 
@@ -1153,14 +1190,23 @@ async def duel_results(request: Request, duel_id: str) -> Any:
     trade_off_efficiency = int(
         max(25, min(100, round(100 - avg_risk * 0.55 + (10 if len(valid_turns) >= 2 else 0))))
     )
-    elapsed_sec = max(10, int(time.time()) - int(duel.get("started_epoch", int(time.time()) - 90)))
-    speed_score = int(max(35, min(100, round(100 - max(0, elapsed_sec - 120) / 15))))
+    started_ep = int(duel.get("started_epoch", int(time.time()) - 90))
+    ended_ep = int(duel.get("ended_epoch") or int(time.time()))
+    elapsed_sec = max(10, ended_ep - started_ep)
+    # Fair grace window (5 min Solo, 8 min Duo for Team Huddle) + gentle decay + 55 floor
+    grace_sec = 480 if duel.get("mode") == "duo" else 300
+    saved_sc = duel.get("final_scorecard") or {}
+    if duel.get("scored_user_update") and "speed_score" in saved_sc:
+        speed_score = int(saved_sc["speed_score"])
+    else:
+        speed_score = int(max(55, min(100, round(100 - max(0, elapsed_sec - grace_sec) / 30))))
 
     overall_score = int(
         round((risk_shield + deal_value + trade_off_efficiency + speed_score) / 4)
     )
 
     if not duel.get("scored_user_update"):
+        duel["ended_epoch"] = ended_ep
         category_deltas: Dict[str, int] = {}
         for t in valid_turns:
             cat = t.get("clause_category")

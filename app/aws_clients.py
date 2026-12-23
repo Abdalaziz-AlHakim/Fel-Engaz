@@ -15,6 +15,7 @@ from decimal import Decimal
 from typing import Any, Dict, List, Optional
 
 import boto3
+from botocore.exceptions import ClientError
 import httpx
 
 from app.scenarios import CATEGORIES, SEED_USERS
@@ -340,6 +341,47 @@ def get_duel(duel_id: str) -> Optional[Dict[str, Any]]:
 def save_duel(duel_item: Dict[str, Any]) -> None:
     duel_item["updated_at"] = now_iso()
     DUELS_TABLE.put_item(Item=to_decimal(duel_item))
+
+
+def save_duel_if_turn_matches(duel_item: Dict[str, Any], expected_turn: int) -> bool:
+    """Optimistic-lock write ensuring concurrent Duo submits cannot collide or overwrite turns."""
+    duel_item["updated_at"] = now_iso()
+    try:
+        DUELS_TABLE.put_item(
+            Item=to_decimal(duel_item),
+            ConditionExpression="current_turn = :exp_turn AND (attribute_not_exists(scored_user_update) OR scored_user_update = :f)",
+            ExpressionAttributeValues={
+                ":exp_turn": Decimal(int(expected_turn)),
+                ":f": False,
+            },
+        )
+        return True
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return False
+        raise
+
+
+def join_duo_participant_atomic(duel_id: str, user_id: str, role: str) -> bool:
+    """Atomically append a 2nd Duo participant only while seat count < 2."""
+    try:
+        DUELS_TABLE.update_item(
+            Key={"duel_id": duel_id},
+            UpdateExpression="SET participants = list_append(participants, :new_p), updated_at = :now",
+            ConditionExpression="size(participants) < :max_seats AND #m = :duo",
+            ExpressionAttributeNames={"#m": "mode"},
+            ExpressionAttributeValues={
+                ":new_p": [{"user_id": sanitize_user_id(user_id), "role": role}],
+                ":max_seats": 2,
+                ":duo": "duo",
+                ":now": now_iso(),
+            },
+        )
+        return True
+    except ClientError as exc:
+        if exc.response.get("Error", {}).get("Code") == "ConditionalCheckFailedException":
+            return False
+        raise
 
 
 def upload_draft_to_s3(user_id: str, content: str) -> str:

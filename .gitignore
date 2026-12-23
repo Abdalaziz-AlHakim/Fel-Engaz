@@ -35,3 +35,6 @@ Thumbs.db
 # Demo video captures & Node modules
 demo-video/videos/
 demo-video/node_modules/
+
+# Local DynamoDB backups (may contain user emails/session data)
+backups/

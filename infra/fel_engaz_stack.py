@@ -22,6 +22,7 @@ from aws_cdk import (
     Stack,
     aws_apigateway as apigateway,
     aws_autoscaling as autoscaling,
+    aws_certificatemanager as acm,
     aws_cloudfront as cloudfront,
     aws_cloudfront_origins as origins,
     aws_cloudwatch as cloudwatch,
@@ -41,6 +42,11 @@ from aws_cdk import (
 from constructs import Construct
 
 SAGEMAKER_ENDPOINT_NAME = "fel-engaz-risk-endpoint"
+CUSTOM_DOMAIN = "fel-engaz.duckdns.org"
+TLS_CERTIFICATE_ARN = os.environ.get(
+    "FEL_ENGAZ_ACM_CERT_ARN",
+    "arn:aws:acm:eu-north-1:775981996419:certificate/149680fc-b126-4e16-84fc-1cf65e8cf7fd",
+)
 
 
 class FelEngazStack(Stack):
@@ -464,11 +470,29 @@ class FelEngazStack(Stack):
         )
         ecs_service.attach_to_application_target_group(target_group)
 
+        tls_cert = acm.Certificate.from_certificate_arn(
+            self,
+            "FelEngazTlsCert",
+            TLS_CERTIFICATE_ARN,
+        )
+
+        alb.add_listener(
+            "HttpsListener",
+            port=443,
+            open=False,
+            certificates=[tls_cert],
+            default_target_groups=[target_group],
+        )
+
         alb.add_listener(
             "HttpListener",
             port=80,
             open=False,
-            default_target_groups=[target_group],
+            default_action=elbv2.ListenerAction.redirect(
+                protocol="HTTPS",
+                port="443",
+                permanent=True,
+            ),
         )
 
         # ------------------------------------------------------------------
@@ -506,6 +530,12 @@ class FelEngazStack(Stack):
                         managed_rule_group_statement=wafv2.CfnWebACL.ManagedRuleGroupStatementProperty(
                             vendor_name="AWS",
                             name="AWSManagedRulesCommonRuleSet",
+                            rule_action_overrides=[
+                                wafv2.CfnWebACL.RuleActionOverrideProperty(
+                                    name="SizeRestrictions_BODY",
+                                    action_to_use=wafv2.CfnWebACL.RuleActionProperty(allow={}),
+                                )
+                            ],
                         )
                     ),
                     visibility_config=wafv2.CfnWebACL.VisibilityConfigProperty(
@@ -572,8 +602,46 @@ class FelEngazStack(Stack):
                     ),
                     statement=wafv2.CfnWebACL.StatementProperty(
                         rate_based_statement=wafv2.CfnWebACL.RateBasedStatementProperty(
-                            limit=100,
+                            limit=1500,
                             aggregate_key_type="IP",
+                            scope_down_statement=wafv2.CfnWebACL.StatementProperty(
+                                not_statement=wafv2.CfnWebACL.NotStatementProperty(
+                                    statement=wafv2.CfnWebACL.StatementProperty(
+                                        or_statement=wafv2.CfnWebACL.OrStatementProperty(
+                                            statements=[
+                                                wafv2.CfnWebACL.StatementProperty(
+                                                    byte_match_statement=wafv2.CfnWebACL.ByteMatchStatementProperty(
+                                                        search_string="/health",
+                                                        positional_constraint="EXACTLY",
+                                                        field_to_match=wafv2.CfnWebACL.FieldToMatchProperty(
+                                                            uri_path={}
+                                                        ),
+                                                        text_transformations=[
+                                                            wafv2.CfnWebACL.TextTransformationProperty(
+                                                                priority=0, type="NONE"
+                                                            )
+                                                        ],
+                                                    )
+                                                ),
+                                                wafv2.CfnWebACL.StatementProperty(
+                                                    byte_match_statement=wafv2.CfnWebACL.ByteMatchStatementProperty(
+                                                        search_string="/static/",
+                                                        positional_constraint="STARTS_WITH",
+                                                        field_to_match=wafv2.CfnWebACL.FieldToMatchProperty(
+                                                            uri_path={}
+                                                        ),
+                                                        text_transformations=[
+                                                            wafv2.CfnWebACL.TextTransformationProperty(
+                                                                priority=0, type="NONE"
+                                                            )
+                                                        ],
+                                                    )
+                                                ),
+                                            ]
+                                        )
+                                    )
+                                )
+                            ),
                         )
                     ),
                     visibility_config=wafv2.CfnWebACL.VisibilityConfigProperty(
@@ -610,6 +678,16 @@ class FelEngazStack(Stack):
             self,
             "AlbUrl",
             value=f"http://{alb.load_balancer_dns_name}",
+        )
+        CfnOutput(
+            self,
+            "HttpsUrl",
+            value=f"https://{CUSTOM_DOMAIN}",
+        )
+        CfnOutput(
+            self,
+            "AcmCertificateArn",
+            value=TLS_CERTIFICATE_ARN,
         )
         CfnOutput(
             self,
